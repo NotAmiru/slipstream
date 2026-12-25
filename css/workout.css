@@ -184,3 +184,27 @@ body[data-wk] .stage .stage-art { inset: 6% 20%; }
 }
 @media (hover: hover) { .wk-list button:hover b, .wk-picks button:hover b { text-decoration: underline; text-underline-offset: 3px; } }
 @media (forced-colors: active) { .wk-stepper { border: 1px solid; } .wk-stepper:has(input:focus) { outline: 3px solid Highlight; } [aria-current]:is(.wk-chip, .wk-steps button) { outline: 2px solid Highlight; } :is(.wk-steps button, .wk-chip, .wk-n)::before { border: 1px solid; } }
+
+/* The plates in words sit just under the bar, however tall the window is */
+@media (min-width: 1000px) { .wk-plates { grid-row: 1 / -1; justify-self: stretch; position: absolute; left: 28px; right: 28px; top: min(50% + var(--stage-w) * .4, 100% - 64px); } }
+/* Large monitors: the same screen, sized to be read from further away */
+@media (min-width: 1600px) and (min-height: 800px) {
+  body.has-stage[data-wk] { --stage-w: min(42vw, 1080px); --wk-gap: 20px; }
+  .has-stage[data-wk] .main { max-width: 1240px; margin: 0 auto; }
+  .view:is(.view-gym, .view-home) { column-gap: 56px; row-gap: 40px; }
+  .wk-plates { font-size: 22px; } .wk-note { font-size: 17px; }
+  .wk-timer .t-time { font-size: min(128px, var(--stage-w) * .155); } .wk-timer .t-info b { font-size: 24px; } .wk-timer .t-info span:not(.sr) { font-size: 19px; }
+  .wk-timer .t-btn { width: 88px; height: 88px; font-size: 19px; }
+  .wk-top h1 { font-size: 38px; } .wk-top h1 small { font-size: 19px; } .wk-day { min-height: 54px; padding-inline: 22px; border-radius: 27px; font-size: 18px; }
+  .wk-name h2 { font-size: 48px; } .wk-aim { font-size: 20px; line-height: 26px; } .wk-aim span, .wk-last { font-size: 19px; line-height: 26px; }
+  .wk-steppers { gap: 12px; }
+  .wk-stepper { height: 100px; border-radius: 50px; grid-template-columns: 100px minmax(0, 1fr) 100px; } .wk-stepper .wk-nudge { width: 90px; height: 90px; margin: 0 5px; } .wk-nudge .ico { width: 36px; height: 36px; }
+  .wk-stepper label input.num:not([type=checkbox]):not([type=radio]) { min-height: 62px; height: 62px; font-size: 60px; line-height: 62px; } .wk-stepper label span { font-size: 16px; line-height: 18px; }
+  .wk-act .huge { min-height: 92px; border-radius: 46px; font-size: 32px; } .wk-act .wk-second { min-height: 92px; border-radius: 46px; font-size: 20px; } .wk-act:has([data-act="start"]) .wk-second { min-height: 62px; }
+  .wk-chip { height: 68px; } .wk-chip small { font-size: 15px; line-height: 18px; } .wk-chip b { font-size: 21px; } .wk-sets li { max-width: 160px; }
+  .wk-tools :is(a, button) { min-height: 70px; gap: 6px; font-size: 17px; } .wk-tools .ico { width: 27px; height: 27px; }
+  .wk-side { gap: 22px; } .wk-switch { border-radius: 34px; } .wk-switch a { min-height: 60px; border-radius: 30px; font-size: 18px; } .wk-switch small { font-size: 15px; }
+  .wk-side :is(summary, .wk-warm p, .note, p) { font-size: 18px; }
+  .wk-list button { min-height: 76px; gap: 16px; } .wk-n { width: 44px; height: 44px; font-size: 21px; } .wk-w b { font-size: 19px; } .wk-w small, .wk-of { font-size: 16.5px; }
+  .wk-done dt { font-size: 18px; } .wk-done dd { font-size: 56px; }
+}

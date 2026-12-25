@@ -214,3 +214,8 @@ details > summary::-webkit-details-marker { display: none; }
 @media (hover: hover) { .btn:hover, .iconbtn:hover { filter: brightness(.93); } .nav li a:hover { color: var(--ink); } }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation-duration: .01ms !important; transition: none !important; scroll-behavior: auto !important; } }
 @media (forced-colors: active) { .btn, .round { border: 1px solid; } .nav li a::before { background: Highlight !important; forced-color-adjust: none; } .nav li a[aria-current] .ico { color: HighlightText !important; forced-color-adjust: none; } .slats i.on { background: Highlight; forced-color-adjust: none; } }
+/* Large monitors */
+@media (min-width: 1600px) and (min-height: 800px) {
+  body.has-stage { --stage-w: min(46vw, 1180px); }
+  .main { max-width: 1400px; } .has-stage .main { max-width: 1000px; margin: 0 auto; }
+}

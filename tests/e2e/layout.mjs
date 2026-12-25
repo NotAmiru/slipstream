@@ -17,7 +17,7 @@ import { MEALS } from '../../js/meals.js';
 
 const list = (v, all) => (process.env[v] ? process.env[v].split(',') : all);
 const TODAY = '2026-12-25', NOW = `${TODAY}T10:00:00`; // a Friday: Lower body B
-const SIZES = [[320, 640], [360, 780], [390, 844], [402, 874], [430, 932], [874, 402], [820, 1180], [1000, 720], [1280, 800], [1440, 900]]
+const SIZES = [[320, 640], [360, 780], [390, 844], [402, 874], [430, 932], [874, 402], [820, 1180], [1000, 720], [1280, 800], [1440, 900], [1920, 1080], [2560, 1440]]
   .filter(([w, h]) => list('SIZES', [`${w}x${h}`]).includes(`${w}x${h}`));
 const SCHEMES = list('SCHEMES', ['light', 'dark']);
 const SHOTS = process.env.SHOTS;

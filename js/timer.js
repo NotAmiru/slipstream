@@ -276,7 +276,7 @@ function tones(list) {
 }
 /** Plays the end-of-rest sound from a tap, for the settings screen. */
 export function testSound() { unlockAudio(); tones([660, 880]); }
-const buzz = pattern => { try { navigator.vibrate?.(pattern); } catch { /* not allowed */ } };
+const buzz = pattern => { try { if (navigator.userActivation?.hasBeenActive !== false) navigator.vibrate?.(pattern); } catch { /* not allowed */ } };
 
 let lock = null, wantLock = false, asking = false;
 async function holdScreen(want) {
