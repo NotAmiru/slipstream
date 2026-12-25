@@ -2,7 +2,7 @@
 import { h, btn, clear, confirmDialog, icon, pageHead, plural, segmented, toast } from '../ui.js';
 import { fmt, weekStart } from '../dates.js';
 import { fit, shortDate, tidy, trendChart } from '../charts.js';
-import { WORKOUTS, exerciseInfo } from '../programme.js';
+import { infoFor, kindOf, ownGear } from '../programme.js';
 import { bests, better, exerciseHistory, loggedExercises, num, pastWorkouts, totals } from '../training.js';
 
 const PAGE = 30;
@@ -16,7 +16,7 @@ const eachSide = n => String(n).endsWith(SIDE);
 const nameLabel = n => [baseName(n), eachSide(n) && h('small', null, ' each side')];
 const exerciseHref = n => `#/history/${encodeURIComponent(n)}`;
 const unitOf = time => time ? 'sec' : 'reps';
-const knownKind = pid => Object.hasOwn(WORKOUTS, pid) ? WORKOUTS[pid].kind : null;
+
 
 /** "80 kg × 8", "12 reps", "45 sec". */
 function setText({ k, r }, time) {
@@ -40,6 +40,8 @@ function duration(s) {
 
 /** What to put on the stage for an exercise at a weight. Names decide, so retired and swapped lifts work too. */
 function equipment(name, kg, info) {
+  const own = info?.own && ownGear(name, kg > 0);
+  if (own && own !== 'stack') return [own, own === 'mat' ? { progress: 1 } : own === 'bar' ? {} : { kg: own === 'barbell' ? Math.max(kg, 20) : kg }];
   const barbell = /barbell|deadlift|trap bar|hip thrust/i;
   if (/dumbbell|goblet|hammer curl/i.test(name)) return ['dumbbell', { kg }];
   if (barbell.test(name)) return ['barbell', { kg: Math.max(kg, 20) }];
@@ -75,7 +77,8 @@ function list(root, ctx) {
     h('div', { class: 'hist-go' }, h('a', { class: 'btn primary huge', href: '#/gym' }, 'Go to Gym'), h('a', { class: 'btn quiet huge', href: '#/home' }, 'Go to Home')));
     return null;
   }
-  ctx.stage.show('trophy', { kind: knownKind(past[0].pid) ?? 'gym' }, { kind: knownKind(past[0].pid) ?? 'gym', size: 'half' });
+  const latest = past[0].kind;
+  ctx.stage.show('trophy', { kind: latest }, { kind: latest, size: 'half' });
   const sum = h('section', { class: 'totals', 'aria-label': 'All-time totals' });
   const workouts = h('section', { class: 'hist-workouts', 'aria-label': 'Past workouts' });
   const exercises = h('section', { class: 'hist-exercises', 'aria-label': 'Exercises' });
@@ -102,7 +105,7 @@ function list(root, ctx) {
 
 function paintTotals(el, D, past) {
   const t = totals(D), kinds = { gym: 0, home: 0, other: 0 };
-  for (const w of past) kinds[knownKind(w.pid) ?? 'other'] += 1;
+  for (const w of past) kinds[kindOf(D, w.pid) ?? 'other'] += 1;
   const lifted = Math.round(t.volume);
   const hero = lifted > 0 ? [tidy(lifted, 0), 'kg', 'weight lifted, as logged'] : [tidy(t.sets), '', t.sets === 1 ? 'set done' : 'sets done'];
   const facts = [
@@ -140,7 +143,7 @@ function paintWorkouts(el, past, ctx, changed) {
     if (focusAt) el.querySelectorAll('summary')[focusAt]?.focus({ preventScroll: true });
   }
   function row(w) {
-    const kind = knownKind(w.pid);
+    const kind = kindOf(ctx.store.data, w.pid);
     const body = h('div', { class: 'workout-body' });
     const fill = () => { if (!body.childNodes.length) clear(body, detail(w)); };
     const isOpen = state.open.has(w.key);
@@ -155,7 +158,7 @@ function paintWorkouts(el, past, ctx, changed) {
   }
   function detail(w) {
     const lifts = w.log.ex.map(e => [e, e.rows.filter(r => r?.ok === true)]).filter(x => x[1].length);
-    const current = w.date >= monday && w.date <= today && knownKind(w.pid);
+    const current = w.date >= monday && w.date <= today && kindOf(ctx.store.data, w.pid);
     return [
       h('ul', { class: 'lifts' }, lifts.map(([e, rows]) => h('li', null,
         h('a', { href: exerciseHref(e.n), dataset: { name: e.n }, onclick: () => { state.from = e.n; } }, nameLabel(e.n)),
@@ -224,7 +227,7 @@ function exercise(root, name, ctx) {
     root.append(space, h('div', { class: 'ex-hero thru' }, back, titled(name)), h('p', { class: 'hist-lead' }, 'No sets logged. Tick a set of this exercise and your best is kept here.'));
     return leave;
   }
-  const kind = knownKind(sessions[0].pid), info = exerciseInfo(name);
+  const kind = kindOf(D, sessions[0].pid), info = infoFor(D, name);
   const record = bests(D)[name];
   // One point a day: the better of two workouts on the same date.
   const loaded = sessions.some(s => num(s.best.k) > 0), byDate = new Map();

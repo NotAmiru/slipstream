@@ -3,6 +3,7 @@
 A private strength-training log and meal planner. A static, installable web app that works offline.
 
 - Seven-day programme (4 gym, 3 home) with progression, rest and hold timers, swaps and backdating
+- Workout builder: your own workouts from the exercise library or your own exercises, on any day
 - Body check-ins, history and best lifts
 - Meals with verified swaps
 - 3D gym equipment that shows your week and the exact plates to load, drawn with hand-written WebGL 2 and

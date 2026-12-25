@@ -1,4 +1,5 @@
-// The training programme: workouts, exercise notes, progression steps and video links.
+// The training programme: workouts, exercise notes, progression steps and video links,
+// and one way to look up a workout whether it is built in or the user's own.
 
 const OVERRIDES = {
   'Wall sit': { min: 30, max: 60, time: true },
@@ -218,4 +219,99 @@ export function videoUrl(name) {
   if (video) return { url: video, search: false };
   const q = encodeURIComponent(`${String(name).replace(/, each side$/, '')} exercise how to`);
   return { url: `https://www.youtube.com/results?search_query=${q}`, search: true };
+}
+
+/* The library: what the picker offers, and sensible targets for each exercise */
+
+/** Every exercise under the part of the body it mainly trains. */
+export const AREAS = freeze({
+  Chest: ['Barbell bench press', 'Dumbbell bench press', 'Chest press machine', 'Incline dumbbell press', 'Incline chest press machine', 'Cable fly', 'Pec deck',
+    'Push-up', 'Knee push-up', 'Wall push-up'],
+  Back: ['Barbell row', 'Seated cable row', 'Chest-supported row', 'One-arm dumbbell row, each side', 'Lat pulldown', 'Close-grip pulldown', 'Pull-up',
+    'Lying W raise', 'Reverse snow angel'],
+  Shoulders: ['Dumbbell shoulder press', 'Shoulder press machine', 'Dumbbell lateral raise', 'Cable lateral raise, each side', 'Face pull', 'Reverse pec deck',
+    'Pike push-up', 'Plank to downward dog'],
+  Arms: ['Dumbbell curl', 'Hammer curl', 'Cable curl', 'Triceps pushdown', 'Overhead cable triceps extension', 'Lying dumbbell triceps extension', 'Close-hand push-up'],
+  Legs: ['Barbell back squat', 'Leg press', 'Goblet squat', 'Leg extension', 'Dumbbell split squat, each side', 'Standing calf raise', 'Seated calf raise',
+    'Slow bodyweight squat', 'Wall sit', 'Jump squat', 'Reverse lunge, each side', 'Split squat, each side'],
+  'Glutes and hamstrings': ['Deadlift', 'Trap bar deadlift', 'Romanian deadlift', 'Dumbbell Romanian deadlift', 'Barbell hip thrust', 'Cable pull-through',
+    'Lying leg curl', 'Seated leg curl', 'Glute bridge', 'Single-leg glute bridge, each side'],
+  Core: ['Plank', 'Side plank, each side', 'Cable crunch', 'Hanging knee raise', 'Dead bug, each side', 'Bird dog, each side', 'Bear hold'],
+  Cardio: ['Fast march on the spot', 'High knees', 'Shadow boxing', 'Step jacks', 'Mountain climbers'],
+  Mobility: ['Cat-cow', 'Lunge and rotate, each side', 'Kneeling hip flexor stretch', 'Lying hamstring stretch', 'Figure-four glute stretch',
+    'Open book, each side', 'Wall slides', 'Wall calf stretch', "Child's pose"],
+});
+
+const DEFAULTS = {}, SWAPS = {}, KINDS = {};
+for (const w of WORKOUTS) for (const e of w.exercises) {
+  const names = [e, ...e.swaps].map((x) => x.name);
+  for (const x of [e, ...e.swaps]) {
+    const own = x === e;
+    // The exercise's own slot decides its target and swaps. One that is only ever a swap borrows from its first slot.
+    if (!DEFAULTS[x.name] || (own && !DEFAULTS[x.name].own)) {
+      DEFAULTS[x.name] = { own, sets: e.sets, min: x.min, max: x.max, time: x.time, rest: e.rest };
+      SWAPS[x.name] = names.filter((n) => n !== x.name);
+    } else if (own) SWAPS[x.name] = [...new Set([...SWAPS[x.name], ...names.filter((n) => n !== x.name)])];
+    (KINDS[x.name] ??= new Set()).add(w.kind);
+  }
+}
+/** {sets, min, max, time, rest} for a library exercise. */
+export const defaultsFor = (name) => {
+  const { sets, min, max, time, rest } = DEFAULTS[name];
+  return { sets, min, max, time, rest };
+};
+export const usedAt = (name, kind) => !!KINDS[name]?.has(kind);
+
+// "push ups", "Push-Up" and "Pushup" are all the same exercise.
+export const nameKey = (name) => String(name).toLowerCase().replace(/,?\s*\(?each side\)?\s*$/, '').replace(/[^\p{L}\p{N}]/gu, '').replace(/s$/, '');
+const BY_KEY = new Map(Object.keys(EXERCISES).map((n) => [nameKey(n), n]));
+/** The library's own spelling of a typed name, or null. */
+export const libraryName = (typed) => BY_KEY.get(nameKey(typed)) ?? null;
+
+/* Workouts, built in or the user's own */
+
+export const FIRST_CUSTOM_ID = 100;
+const OWN_STEP = 2.5;
+const isObject = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
+/** One of the user's own workouts exactly as stored, or null. */
+export const ownWorkout = (D, id) => (Number(id) >= FIRST_CUSTOM_ID && isObject(D?.custom) && Object.hasOwn(D.custom, id) && Array.isArray(D.custom[id]?.exercises) ? D.custom[id] : null);
+export const isBuiltIn = (id) => /^\d$/.test(id) && Number(id) < WORKOUTS.length;
+
+/** Swaps take the slot's target, unless they are measured differently or have a target of their own. */
+const swapsFor = (e) => (SWAPS[e.name] ?? []).map((name) => {
+  const { min, max, time } = !OVERRIDES[name] && DEFAULTS[name].time === e.time ? e : DEFAULTS[name];
+  return { name, min, max, time };
+});
+/** The workout with this ID in one shape, or null. Works for retired versions too. */
+export function workoutOf(D, id) {
+  if (isBuiltIn(id)) return WORKOUTS[id];
+  const w = ownWorkout(D, id);
+  return w && { focus: '', warmup: '', ...w, id: Number(id), own: true, exercises: w.exercises.map((e) => ({ ...e, swaps: swapsFor(e) })) };
+}
+export const kindOf = (D, id) => (isBuiltIn(id) ? WORKOUTS[id].kind : ownWorkout(D, id)?.kind ?? null);
+/** Built-in workouts, then the user's own in the order they were made. */
+export const allWorkouts = (D, { archived = false } = {}) => [...WORKOUTS, ...Object.keys(isObject(D?.custom) ? D.custom : {})
+  .map((id) => workoutOf(D, id)).filter((w) => w && (archived || !w.archived)).sort((a, b) => a.id - b.id)];
+
+/** Details for an exercise the user added themselves, in the same shape as exerciseInfo. Null when not known. */
+export const ownInfo = (e) => (typeof e?.weighted !== 'boolean' ? null : {
+  note: '', step: e.weighted ? (e.step > 0 ? e.step : OWN_STEP) : null, video: null, weighted: e.weighted,
+  perSide: e.name.endsWith(', each side'), halfway: false, perDumbbell: false, own: true,
+});
+/** exerciseInfo, falling back to the newest of the user's workouts that has this exercise. */
+export function infoFor(D, name) {
+  const known = exerciseInfo(name);
+  if (known) return known;
+  for (const w of allWorkouts(D, { archived: true }).slice(WORKOUTS.length).reverse()) {
+    const info = ownInfo(w.exercises.find((e) => e.name === name));
+    if (info) return info;
+  }
+  return null;
+}
+/** Which equipment to show for an exercise the user named themselves. */
+export function ownGear(name, weighted) {
+  if (/pull.?up|chin.?up|\bhang/i.test(name)) return 'bar';
+  if (!weighted) return 'mat';
+  if (/barbell|deadlift/i.test(name)) return 'barbell';
+  return /cable|machine|pull.?down|push.?down|pec|leg (press|curl|extension)|smith/i.test(name) ? 'stack' : 'dumbbell';
 }

@@ -1,9 +1,9 @@
 // Gym and Home. One exercise fills the screen, with the weight in your hands on the stage.
 import { h, icon, btn, iconBtn, clear, sheet, toast, confirmDialog, extLink, announce, plural, num } from '../ui.js';
 import { fmt, isDate, weekDays } from '../dates.js';
-import { WORKOUTS, exerciseInfo, videoUrl } from '../programme.js';
+import { allWorkouts, exerciseInfo, ownGear, ownInfo, ownWorkout, videoUrl, workoutOf } from '../programme.js';
 import {
-  addSet, buildLog, getLog, logKey, monthBests, openOn, progress, removeSet, suggest, swapExercise, swapOptions, trained, underWay
+  addSet, buildLog, getLog, logKey, monthBests, openOn, planOf, progress as progressOf, removeSet, suggest, swapExercise, swapOptions, trained, underWay, versions
 } from '../training.js';
 import {
   cancelTimer, clock, complete, getTimer, nextUp, onTimer, settle, showTimerIn, startHold, startRest, unlockAudio
@@ -49,7 +49,8 @@ function check(field, text, time) {
 }
 
 /** Which piece of equipment an exercise uses. */
-function gear(name, weighted) {
+function gear(name, weighted, own) {
+  if (own) return ownGear(name, weighted);
   if (/pull-up|^hanging/i.test(name)) return 'bar';
   if (!weighted) return 'mat';
   if (/dumbbell|goblet|hammer curl/i.test(name)) return 'dumbbell';
@@ -76,7 +77,12 @@ export function render(root, params, ctx) {
   const canonical = hashFor(kind, pid, date, today), again = openOn(store.data, kind, { pid, date: date === today ? null : date });
   if ((params[0] !== undefined || askedDate || date !== today) && location.hash !== canonical && again.date === date) history.replaceState(null, '', canonical);
 
-  const W = WORKOUTS[pid], isToday = date === today;
+  const W = workoutOf(store.data, pid), isToday = date === today;
+  const progress = (log, id) => progressOf(log, id, store.data);
+  /** Details for an exercise in this workout, whether from the library or added by the user. */
+  const infoOf = e => exerciseInfo(e.n) ?? ownInfo(W.exercises.find(x => x.name === e.n));
+  // The user's own workout may be edited in another tab while this one is open.
+  const definition = D => JSON.stringify(ownWorkout(D, pid)), opened = definition(store.data);
   let draft = buildLog(store.data, date, pid), own = false, alive = true, moveT = 0, lastTap = -DOUBLE_TAP, dismissToast = null, pressing = false, timing = null, slide = 0, wasOpen = false;
   const inherited = new Set(), typedIn = new Set(); // which weights followed an earlier set, and which were chosen
   const log = () => getLog(store.data, date, pid) ?? draft;
@@ -102,6 +108,7 @@ export function render(root, params, ctx) {
     try {
       store.update(D => {
         let L = getLog(D, date, pid);
+        if (!L && definition(D) !== opened) return; // the redraw that follows shows what it is now
         if (!L) { L = structuredClone(draft); L.started = Date.now(); D.logs[key] = L; }
         out = fn(L, D);
         settle(L, key);
@@ -127,21 +134,22 @@ export function render(root, params, ctx) {
   function paintTop() {
     clear(title, wide.matches ? [h('span', null, W.title), h('small', null, setCount())]
       : h('button', { type: 'button', class: 'wk-title', 'data-f': 'list', 'aria-haspopup': 'dialog', onclick: openList },
-        h('span', { style: { 'font-stretch': W.title.length > 15 ? '78%' : '115%' } }, W.title), icon('down', 20), h('small', null, setCount())));
+        h('span', { class: W.title.length > 22 ? 'long' : null, style: { 'font-stretch': W.title.length > 15 ? '78%' : '115%' } }, W.title), icon('down', 20), h('small', null, setCount())));
     dayBtn.className = `wk-day${isToday ? '' : ' past'}`;
     dayBtn.setAttribute('aria-label', `Logging to ${isToday ? 'today, ' : ''}${fmt(date, 'long')}. Change day`);
     clear(dayBtn, icon('calendar', 19), h('span', null, isToday ? 'Today' : fmt(date, 'short')));
     paintNote();
   }
   function paintNote() {
-    const logged = getLog(store.data, date, pid), planned = week[(store.data.plan ?? []).indexOf(pid)];
+    const logged = getLog(store.data, date, pid), days = planOf(store.data);
+    const planned = days[week.indexOf(today)] === pid ? null : week.find((d, i) => days[i] === pid && d > today);
     const did = week.filter(d => d !== date && d <= today && trained(getLog(store.data, d, pid))).at(-1);
     let words = null, act = null;
     if (!isToday) { words = live() ? `Still on ${fmt(date, 'weekday')}’s workout` : `Logging to ${fmt(date, 'weekday')}, no timers`; act = h('a', { href: `#/${kind}/${pid}?date=${today}` }, 'Use today'); }
     else if (!logged && did) {
       const p = progress(getLog(store.data, did, pid), pid);
       words = `${p.done} of ${p.total} sets done on ${fmt(did, 'weekday')}`; act = h('a', { href: hashFor(kind, pid, did, today) }, p.state === 'review' ? 'Review' : 'Carry on');
-    } else if (!logged && planned > today) words = `Due ${fmt(planned, 'weekday')}. Start early and it logs to today.`;
+    } else if (!logged && planned) words = `Due ${fmt(planned, 'weekday')}. Start early and it logs to today.`;
     note.className = `wk-note${isToday ? '' : ' past'}`;
     note.hidden = !words || !!timing;
     clear(note, h('p', null, words), act);
@@ -160,16 +168,21 @@ export function render(root, params, ctx) {
 
   /** The other workouts, the warm-up and every exercise. A sheet on phones, always there on a wide screen. */
   function listBlock(close = () => {}) {
-    const L = log();
+    const L = log(), D = store.data, plan = planOf(D);
+    // A retired version stays in the list only while it is the one on screen.
+    const choices = allWorkouts(D, { archived: true }).filter(w => w.kind === kind && (!w.archived || w.id === pid));
     return [
-      h('nav', { class: 'wk-switch', 'aria-label': `${kind === 'gym' ? 'Gym' : 'Home'} workouts` }, WORKOUTS.filter(w => w.kind === kind).map(w => {
-        const day = week[store.data.plan.indexOf(w.id)], did = week.some(d => d <= today && trained(getLog(store.data, d, w.id)));
+      h('nav', { class: `wk-switch${choices.some(w => w.own) ? ' many' : ''}`, 'aria-label': `${kind === 'gym' ? 'Gym' : 'Home'} workouts` }, choices.map(w => {
+        const day = week[plan.indexOf(w.id)], did = versions(D, w.id).some(id => week.some(d => d <= today && trained(getLog(D, d, id))));
+        const due = w.archived ? 'Earlier version' : day ? fmt(day, 'weekday') : 'Any day';
         return h('a', {
           href: hashFor(kind, w.id, date, today), 'aria-current': w.id === pid ? 'page' : null, onclick: () => close(),
-          'aria-label': `${w.title}, ${fmt(day, 'weekday')}${did ? ', done this week' : ''}`
-        }, h('b', null, SHORT[w.id]), h('small', null, did && icon('check', 14), fmt(day, 'weekday').slice(0, 3)));
+          'aria-label': `${w.title}, ${due}${did ? ', done this week' : ''}`
+        }, h('b', null, SHORT[w.id] ?? w.title), h('small', null, did && icon('check', 14), day && !w.archived ? due.slice(0, 3) : due));
       })),
-      h('details', { class: 'wk-warm', open: !progress(L, pid).done }, h('summary', null, 'Warm-up', icon('down', 20)), h('p', null, W.warmup)),
+      h('div', { class: 'wk-build' }, h('a', { class: 'link', href: `#/build?kind=${kind}`, onclick: () => close() }, icon('plus', 20), 'Build a workout'),
+        W.own && !W.archived && h('a', { class: 'link', href: `#/build/${pid}`, onclick: () => close() }, icon('edit', 20), 'Edit this one')),
+      W.warmup && h('details', { class: 'wk-warm', open: !progress(L, pid).done }, h('summary', null, 'Warm-up', icon('down', 20)), h('p', null, W.warmup)),
       h('ol', { class: 'wk-list' }, L.ex.map((e, i) => {
         const done = e.rows.filter(r => r.ok).length, all = done === e.rows.length, spec = W.exercises[i];
         return h('li', null, h('button', {
@@ -183,18 +196,18 @@ export function render(root, params, ctx) {
       getLog(store.data, date, pid) && btn('Clear workout', { kind: 'plain', ico: 'trash', class: 'small wk-clear', 'data-f': 'clear', onclick: () => { close(); clearWorkout(); } })
     ];
   }
-  function openList() { stay(); const s = sheet(W.title, h('div', { class: 'wk-sheet', 'data-kind': kind }, h('p', { class: 'meta' }, W.focus), listBlock(() => s.close()))); }
+  function openList() { stay(); const s = sheet(W.title, h('div', { class: 'wk-sheet', 'data-kind': kind }, W.focus && h('p', { class: 'meta' }, W.focus), listBlock(() => s.close()))); }
   const paintSide = () => (wide.matches ? clear(side, listBlock()) : clear(side));
 
   /* The exercise on screen */
 
   let boxes = {}; // the live figures: {k, r, fail}
   const isHeld = (i, s) => { const t = getTimer(); return t?.kind === 'hold' && t.key === key && t.ex === i && t.set === s && t.name === log().ex[i].n; };
-  const isWeighted = e => exerciseInfo(e.n)?.weighted ?? e.rows.some(r => r.k);
-  const suggested = i => { const e = log().ex[i]; return suggest(store.data, e.n, { min: e.min, max: e.max, time: e.time, sets: W.exercises[i]?.sets ?? e.rows.length }, date); };
+  const isWeighted = e => infoOf(e)?.weighted ?? e.rows.some(r => r.k);
+  const suggested = i => { const e = log().ex[i], info = infoOf(e); return suggest(store.data, e.n, { ...(info?.own && { weighted: info.weighted, step: info.step }), min: e.min, max: e.max, time: e.time, sets: W.exercises[i]?.sets ?? e.rows.length }, date); };
 
   function buildFocus() {
-    const i = cur, L = log(), e = L.ex[i], weighted = isWeighted(e), info = exerciseInfo(e.n), sg = suggested(i), row = e.rows[sel];
+    const i = cur, L = log(), e = L.ex[i], weighted = isWeighted(e), info = infoOf(e), sg = suggested(i), row = e.rows[sel];
     const name = base(e.n), len = name.length, video = videoUrl(e.n), held = isHeld(i, sel);
     const err = h('p', { class: 'field-error', id: 'wk-err', role: 'alert' });
     const k = weighted ? stepper('k', i, sel, e, info, held) : null, r = stepper('r', i, sel, e, info, held);
@@ -211,7 +224,7 @@ export function render(root, params, ctx) {
     const tip = !sg.last ? (weighted ? 'First time. Leave 1–3 in reserve.' : `First time. Start at ${e.min}.`) : sg.up ? ` Up ${sg.step} kg today.` : ' Match or beat it.';
     return h('div', { class: 'wk-ex', 'data-slide': slide || null },
       h('div', { class: 'wk-name' },
-        h('h2', { style: { 'font-stretch': len < 14 ? '128%' : len < 20 ? '108%' : len < 27 ? '92%' : '78%' } }, name),
+        h('h2', { class: len > 34 ? 'long' : null, style: { 'font-stretch': len < 14 ? '128%' : len < 20 ? '108%' : len < 27 ? '92%' : '78%' } }, name),
         iconBtn('left', 'Previous exercise', () => go(cur - 1), { disabled: i === 0, 'data-f': 'prev' }),
         iconBtn('right', 'Next exercise', () => go(cur + 1), { disabled: i === L.ex.length - 1, 'data-f': 'next' })),
       h('p', { class: 'wk-aim' }, h('b', null, `Set ${sel + 1} of ${e.rows.length}`), h('span', null, rangeText(e)), h('span', null, restText(W.exercises[i]?.rest ?? 60))),
@@ -226,8 +239,8 @@ export function render(root, params, ctx) {
         iconBtn('minus', 'Remove last set', () => removeOne(i), { disabled: e.rows.length < 2, 'data-f': `rem-${i}` }),
         iconBtn('plus', 'Add a set', () => addOne(i), { 'data-f': `add-${i}` })),
       h('div', { class: 'wk-tools' },
-        !wide.matches && !progress(L, pid).done && h('button', { type: 'button', 'data-f': 'warm', 'aria-haspopup': 'dialog', onclick: () => sheet('Warm-up', h('p', null, W.warmup)) }, icon('timer', 21), h('span', null, 'Warm-up')),
-        swapOptions(pid, i, e.n).length > 1 && h('button', { type: 'button', 'data-f': `swap-${i}`, 'aria-haspopup': 'dialog', onclick: () => swapMenu(i) }, icon('swap', 21), h('span', null, 'Swap')),
+        W.warmup && !wide.matches && !progress(L, pid).done && h('button', { type: 'button', 'data-f': 'warm', 'aria-haspopup': 'dialog', onclick: () => sheet('Warm-up', h('p', null, W.warmup)) }, icon('timer', 21), h('span', null, 'Warm-up')),
+        swapOptions(pid, i, e.n, store.data).length > 1 && h('button', { type: 'button', 'data-f': `swap-${i}`, 'aria-haspopup': 'dialog', onclick: () => swapMenu(i) }, icon('swap', 21), h('span', null, 'Swap')),
         extLink(h('span', null, video.search ? 'Find video' : 'Video'), video.url, { ico: 'video', class: '' }),
         info?.note && h('button', { type: 'button', 'data-f': `how-${i}`, 'aria-haspopup': 'dialog', onclick: () => howTo(e, info, sg) }, icon('info', 21), h('span', null, 'How to'))));
   }
@@ -273,7 +286,7 @@ export function render(root, params, ctx) {
     const main = (act, label, fn, { ico, cls = 'kind', aria } = {}) => h('button', {
       type: 'button', class: `btn huge ${cls}`, 'data-f': 'main', 'data-act': act, 'aria-label': aria,
       onkeydown: ev => { if (ev.repeat && (ev.key === 'Enter' || ev.key === ' ')) ev.preventDefault(); },
-      onclick: () => { const now = performance.now(); if (now - lastTap < DOUBLE_TAP) return; lastTap = now; fn(); }
+      onclick: ev => { const now = ev.timeStamp; if (now - lastTap < DOUBLE_TAP) return; lastTap = now; fn(); }
     }, ico && icon(ico, 24), h('span', null, label));
     if (held) return main('stop', 'Stop', () => cancelTimer({ kind: 'hold', key, ex: i, set: s }), { ico: 'close', cls: 'solid' });
     if (row.ok) {
@@ -288,7 +301,7 @@ export function render(root, params, ctx) {
       const sides = eachSide(e.n) ? 2 : 1, side = sides === 2 && row.half ? 2 : 1;
       return [
         main('start', [sides === 2 ? `Start side ${side}` : 'Start', h('span', { class: 'wk-secs' })], () => begin(side, sides), { ico: 'play' }),
-        btn('Log without timer', { class: 'wk-second', 'data-f': 'log-only', onclick: () => { const now = performance.now(); if (now - lastTap < DOUBLE_TAP) return; lastTap = now; tick(); } })
+        btn('Log without timer', { class: 'wk-second', 'data-f': 'log-only', onclick: ev => { const now = ev.timeStamp; if (now - lastTap < DOUBLE_TAP) return; lastTap = now; tick(); } })
       ];
     }
     return main('log', `Log set ${s + 1}`, tick, { ico: 'check' });
@@ -307,7 +320,7 @@ export function render(root, params, ctx) {
     });
     const secs = focusBox.querySelector('.wk-secs');
     if (secs) secs.textContent = `${eachSide(e.n) ? ',' : ''} ${e.rows[sel].r || '–'} s`;
-    const g = gear(e.n, weighted);
+    const g = gear(e.n, weighted, infoOf(e)?.own);
     plates.hidden = g !== 'barbell';
     plates.textContent = g === 'barbell' ? platesText(num(boxes.k?.value)) : '';
     paintStage();
@@ -321,9 +334,9 @@ export function render(root, params, ctx) {
     else if (timing && (timing.timer.kind === 'hold' || timing.mode === 'rest') && timing.mode !== 'side') { model = 'ring'; params3d = { fraction: timing.fraction, kind }; }
     else {
       const e = L.ex[cur], weighted = isWeighted(e);
-      model = gear(e.n, weighted);
+      model = gear(e.n, weighted, infoOf(e)?.own);
       const k = num(boxes.k?.value ?? '');
-      params3d = weighted ? { kg: Number.isNaN(k) || k === null ? 0 : Math.min(k, MAX.k), step: exerciseInfo(e.n)?.step || 5 } : { progress: e.rows.filter(r => r.ok).length / e.rows.length };
+      params3d = weighted ? { kg: Number.isNaN(k) || k === null ? 0 : Math.min(k, MAX.k), step: infoOf(e)?.step || 5 } : { progress: e.rows.filter(r => r.ok).length / e.rows.length };
     }
     if (staged === model) ctx.stage.update(params3d);
     else ctx.stage.show(model, params3d, { kind, size: cur === null ? 'half' : 'compact', immediate: !staged });
@@ -384,7 +397,7 @@ export function render(root, params, ctx) {
   function bump(field, box, by) {
     const v = num(box.value), low = field === 'k' ? 0 : 1, high = MAX[field === 'k' ? 'k' : log().ex[cur].time ? 's' : 'r'];
     // From an empty box, a barbell lift starts at the bar.
-    const blank = field === 'k' && gear(log().ex[cur].n, true) === 'barbell' ? BAR : Math.max(low, by);
+    const blank = field === 'k' && gear(log().ex[cur].n, true, infoOf(log().ex[cur])?.own) === 'barbell' ? BAR : Math.max(low, by);
     box.value = tidy(v === null || Number.isNaN(v) ? blank : Math.min(high, Math.max(low, v + by)));
     stay(); typed(field, box);
     clearTimeout(bump.t); bump.t = setTimeout(() => alive && announce(`${box.value} ${field === 'k' ? 'kilograms' : ''}`), 500);
@@ -395,7 +408,7 @@ export function render(root, params, ctx) {
       if (ev.repeat) return; // holding the key down must not log set after set
       if (field === 'k') return boxes.r.focus();
       const at = `${cur}.${sel}`;
-      if (!log().ex[cur].rows[sel].ok) { if (performance.now() - lastTap < DOUBLE_TAP) return; lastTap = performance.now(); tick(); }
+      if (!log().ex[cur].rows[sel].ok) { if (ev.timeStamp - lastTap < DOUBLE_TAP) return; lastTap = ev.timeStamp; tick(); }
       if (`${cur}.${sel}` !== at) (boxes.k ?? boxes.r).focus();
     } else if (ev.key === 'ArrowUp' || ev.key === 'ArrowDown') {
       ev.preventDefault();
@@ -493,10 +506,10 @@ export function render(root, params, ctx) {
   function swapMenu(i) {
     stay();
     const e = log().ex[i];
-    const s = sheet('Swap exercise', h('ul', { class: 'wk-picks', 'data-kind': kind }, swapOptions(pid, i, e.n).map(o => {
+    const s = sheet('Swap exercise', h('ul', { class: 'wk-picks', 'data-kind': kind }, swapOptions(pid, i, e.n, store.data).map(o => {
       const last = suggest(store.data, o.name, o, date).last;
       return h('li', null, h('button', { type: 'button', 'aria-current': o.current ? 'true' : null, onclick: () => { s.close(); if (!o.current) swapTo(i, e.n, o.name); } },
-        h('span', null, h('b', null, base(o.name)), h('small', null, `${o.sets} × ${rangeText(o)}${o.original ? ', in the plan' : ''}`), last && h('small', null, `Last time ${setsText(last.rows, o.time)}`)),
+        h('span', null, h('b', null, base(o.name)), h('small', null, `${o.sets} × ${rangeText(o)}${o.original ? (W.own ? ', in your workout' : ', in the plan') : ''}`), last && h('small', null, `Last time ${setsText(last.rows, o.time)}`)),
         o.current ? h('span', { class: 'now' }, icon('check', 20), 'Current') : icon('right', 20)));
     })));
   }
@@ -639,6 +652,7 @@ export function render(root, params, ctx) {
   });
   const offStore = store.subscribe((_, { source }) => {
     if (own || !alive || (source !== 'external' && source !== 'replace')) return;
+    if (!getLog(store.data, date, pid) && definition(store.data) !== opened) return ctx.refresh();
     if (!getLog(store.data, date, pid)) draft = buildLog(store.data, date, pid);
     inherited.clear(); // the weights may now be ones chosen in the other tab
     // Another tab has logged the set on show: move to the next one, unless something is being typed.

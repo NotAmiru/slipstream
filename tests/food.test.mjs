@@ -2,9 +2,12 @@
 // Set SETFORM_BRIEF to the path of the original brief to compare every meal with it.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import { MEALS } from '../js/meals.js';
 import * as F from '../js/foodlogic.js';
+
+const FIRST = MEALS.slice(0, 15), ADDED = MEALS.slice(15); // the original catalogue, then later additions
 
 const brief = existsSync(process.env.SETFORM_BRIEF ?? '') ? process.env.SETFORM_BRIEF : null;
 const D = (extra) => ({ stars: [], mealSwaps: {}, ...extra });
@@ -12,11 +15,11 @@ const ids = (list) => list.map((m) => m.id);
 const line = (time, n) => [time, n.kcal, n.protein, n.carbs, n.fat, n.fibre].join(' | ');
 const urls = (s) => s.match(/https:\/\/\S+/g) ?? [];
 
-test('catalogue matches Appendix B', { skip: !brief && 'brief not available' }, () => {
+test('the original 15 meals match Appendix B', { skip: !brief && 'brief not available' }, () => {
   const text = readFileSync(brief, 'utf8').replace(/\r/g, '').split('## Appendix B')[1].split('Begin now.')[0];
   const blocks = text.split('### ID ').slice(1);
   assert.equal(blocks.length, 15);
-  assert.deepEqual(blocks.map((b) => parseInt(b, 10)), ids(MEALS));
+  assert.deepEqual(blocks.map((b) => parseInt(b, 10)), ids(FIRST));
   let swaps = 0;
   const check = (lines, item, where) => {
     const [title, desc] = lines[0].split(' — ');
@@ -53,11 +56,38 @@ test('catalogue matches Appendix B', { skip: !brief && 'brief not available' }, 
   assert.equal(swaps, 24);
 });
 
+test('the original 15 meals never change, as saved data refers to them', () => {
+  assert.deepEqual(ids(FIRST), [26, 6, 34, 19, 18, 27, 29, 38, 37, 39, 41, 15, 40, 23, 12]);
+  assert.equal(createHash('sha256').update(JSON.stringify(FIRST)).digest('hex'), 'b0c6bd02fe6c2458c33136ed7d7a437bc09e201ae339f1816544fda63c0fbe68');
+});
+
+test('added meals: new IDs, swaps, https links and plausible figures', () => {
+  assert.ok(ADDED.length >= 30);
+  assert.ok(ADDED.every((m) => Number.isInteger(m.id) && m.id > 100));
+  assert.ok(MEALS.every((m) => F.TYPES.includes(m.type)));
+  assert.equal(new Set(MEALS.map((m) => m.title)).size, MEALS.length, 'no title is repeated');
+  for (const m of ADDED) {
+    assert.ok(m.swaps.length > 0, `${m.id} has a swap`);
+    for (const [i, x] of [m, ...m.swaps].entries()) {
+      const where = `${m.id}/${i} ${x.title}`;
+      if (i && x.figures === 'original') {
+        assert.deepEqual([x.n, x.time, x.links, x.per], [undefined, undefined, undefined, undefined], where);
+        continue;
+      }
+      assert.deepEqual(Object.keys(x.n), ['kcal', 'protein', 'carbs', 'fat', 'fibre'], where);
+      assert.ok(x.time > 0, where);
+      const energy = 4 * x.n.protein + 4 * x.n.carbs + 9 * x.n.fat;
+      const off = Math.min(...[energy, energy + 2 * x.n.fibre].map((e) => Math.abs(e / x.n.kcal - 1)));
+      assert.ok(off < 0.12, `${where}: ${x.n.kcal} kcal against ${energy}`);
+    }
+  }
+});
+
 test('every variant is complete and within the dietary preferences', () => {
   // Words that must not appear anywhere in the food copy.
-  const avoid = /\b(pork|bacon|ham|salami|chorizo|sausage|fish|prawn|tuna|salmon|seafood|nuts?|peanut|almond|yogh?urt|cream|creamy|macaroni|meatballs?|porridge|cereal|salad|cucumber|banana|berr(y|ies)|turkey)\b/i;
-  assert.equal(new Set(ids(MEALS)).size, 15);
-  assert.equal(MEALS.flatMap((m) => m.swaps).length, 24);
+  const avoid = /\b(pork|bacon|ham|salami|chorizo|sausage|fish|prawn|tuna|salmon|seafood|nuts?|peanut|almond|yogh?urt|cream|creamy|macaroni|meatballs?|porridge|cereal|oats?|salad|cucumber|banana|berr(y|ies)|turkey|duck|gammon|anchov(y|ies)|oyster|worcestershire|cashews?|walnuts?|pistachios?|hazelnuts?|coconut|wine|omelette|poached|scrambled)\b/i;
+  assert.equal(new Set(ids(MEALS)).size, MEALS.length);
+  assert.equal(FIRST.flatMap((m) => m.swaps).length, 24);
   for (const m of MEALS) for (let i = 0; i <= m.swaps.length; i++) {
     const v = F.variant(m, i), where = `${m.id}/${i}`;
     assert.ok(v.title && v.desc && v.per && v.label && v.qty && v.method && v.links.length, where);
@@ -89,12 +119,13 @@ test('delta compares only verified figures', () => {
 
 test('filters and sorting', () => {
   assert.deepEqual(ids(F.listMeals(D())), ids(MEALS));
-  assert.deepEqual(ids(F.listMeals(D(), { type: 'Lunch' })), [26, 34]);
+  assert.deepEqual(ids(F.listMeals(D(), { type: 'Lunch' })).slice(0, 2), [26, 34]);
+  assert.equal(F.TYPES.reduce((sum, type) => sum + F.listMeals(D(), { type }).length, 0), MEALS.length);
   assert.deepEqual(ids(F.listMeals(D({ stars: [12, '26', 6] }), { type: 'Lunch', saved: true })), [26]);
   for (const key of ['time', 'kcal', 'protein']) for (const dir of [1, -1]) {
     const list = F.listMeals(D(), { sort: `${key}-${dir > 0 ? 'up' : 'down'}` });
     const val = (m) => (key === 'time' ? m.time : m.n[key]);
-    assert.equal(list.length, 15);
+    assert.equal(list.length, MEALS.length);
     for (let i = 1; i < list.length; i++) {
       const gap = dir * (val(list[i]) - val(list[i - 1]));
       assert.ok(gap >= 0);
@@ -103,6 +134,17 @@ test('filters and sorting', () => {
   }
   assert.equal(F.listMeals(D(), { sort: 'time-up' })[0].id, 34);
   assert.equal(F.listMeals(D({ mealSwaps: { 12: 1 } }), { sort: 'time-up' })[0].id, 12, 'the selected swap decides the position');
+});
+
+test('search looks at names, descriptions and swaps, within the other filters', () => {
+  const find = (query, more) => ids(F.listMeals(D(), { query, ...more }));
+  assert.deepEqual(find('  '), ids(MEALS));
+  assert.deepEqual(find('BHUNA'), [29]);
+  assert.ok(find('mutton').includes(124), 'a swap can be found');
+  assert.ok(find('puree').every((id) => find('purée').includes(id)), 'accents do not matter');
+  assert.ok(find('rice chicken').length && find('rice chicken').length < find('chicken').length, 'every word must match');
+  assert.deepEqual(find('chicken', { type: 'Breakfast' }), [103, 105]);
+  assert.deepEqual(find('(.*'), []);
 });
 
 test('saving and swapping keep retired IDs', () => {
@@ -117,8 +159,9 @@ test('saving and swapping keep retired IDs', () => {
 
 test('meal idea rotates daily, skips basics and follows the swap', () => {
   const day = (i) => new Date(Date.UTC(2026, 11, 25 + i)).toISOString().slice(0, 10);
-  const seen = Array.from({ length: 13 }, (_, i) => F.mealIdea(D(), day(i)).id);
-  assert.equal(new Set(seen).size, 13);
+  const ideas = MEALS.filter((m) => m.type !== 'Basic').length;
+  const seen = Array.from({ length: ideas }, (_, i) => F.mealIdea(D(), day(i)).id);
+  assert.equal(new Set(seen).size, ideas, 'every meal appears before any repeats');
   assert.ok(seen.every((id) => F.findMeal(id).type !== 'Basic'));
   assert.deepEqual(F.mealIdea(D(), day(0)), F.mealIdea(D(), day(0)));
   const i = seen.indexOf(29);

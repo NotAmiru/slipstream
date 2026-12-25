@@ -5,7 +5,7 @@ import {
   TYPES, SORTS, findMeal, resolveMeal, variant, swapIndex, isSaved, toggleSaved, selectSwap, listMeals, delta, timeText, steps,
 } from '../foodlogic.js';
 
-const DEFAULTS = { type: 'all', sort: 'default', saved: false };
+const DEFAULTS = { type: 'all', sort: 'default', saved: false, query: '' };
 const SESSION = 'setform.food';
 const filters = { ...DEFAULTS, ...remembered() };
 let leftAt = null; // { id, y }: where the list was when a meal was opened over it
@@ -17,6 +17,7 @@ function remembered() {
       type: TYPES.includes(f.type) ? f.type : 'all',
       sort: SORTS.some((s) => s.value === f.sort) ? f.sort : 'default',
       saved: f.saved === true,
+      query: typeof f.query === 'string' ? f.query.slice(0, 60) : '',
     };
   } catch { return {}; }
 }
@@ -135,12 +136,18 @@ export function render(root, params, { store }) {
   const sortCtl = picker('sort', 'Sort by', SORTS, 'sort');
   const savedIco = h('span', { class: 'fctl-ico' });
   const savedCtl = h('button', { type: 'button', class: 'fctl', onclick: () => setFilter({ saved: !filters.saved }) }, savedIco, h('span', { class: 'fctl-text' }, 'Saved'));
+  const search = h('input', {
+    type: 'search', class: 'food-search', 'aria-label': 'Search meals', placeholder: 'Search meals', maxlength: '60',
+    autocomplete: 'off', autocapitalize: 'none', enterkeyhint: 'search',
+    oninput: () => setFilter({ query: search.value }),
+    onkeydown: (e) => { if (e.key === 'Enter') search.blur(); },
+  });
   const count = h('p', { class: 'food-count' });
   const reset = btn('Reset', { kind: 'plain', class: 'small food-reset', 'aria-label': 'Reset filters and sorting', onclick: () => { setFilter(DEFAULTS); typeCtl.querySelector('select').focus({ preventScroll: true }); } });
 
   const list = h('ul', { class: 'meals' });
   const none = h('div', { class: 'food-none' });
-  const listPane = h('div', { class: 'food-list' },
+  const listPane = h('div', { class: 'food-list' }, search,
     h('div', { class: 'food-bar', role: 'group', 'aria-label': 'Filter and sort meals' }, typeCtl, sortCtl, savedCtl),
     h('div', { class: 'food-results' }, count, reset), list, none);
   const head = pageHead('Food');
@@ -163,6 +170,7 @@ export function render(root, params, { store }) {
 
   // ---- List ----
   function paintList() {
+    if (search.value !== filters.query) search.value = filters.query;
     const sort = SORTS.find((s) => s.value === filters.sort);
     typeCtl.sync(filters.type === 'all' ? 'All types' : filters.type);
     sortCtl.sync(sort.short ?? 'Sort by', sort.dir ? (sort.dir > 0 ? 'up' : 'down') : 'sort');
@@ -212,6 +220,10 @@ export function render(root, params, { store }) {
   }
   function noMeals() {
     const type = filters.type === 'all' ? '' : `${filters.type.toLowerCase()} `;
+    if (filters.query.trim()) {
+      return empty('No meals found', 'Try a shorter word, or search every meal.', btn('Clear search and filters', { kind: 'solid',
+        onclick: () => { setFilter({ type: 'all', saved: false, query: '' }); search.focus({ preventScroll: true }); } }));
+    }
     const anySaved = listMeals(store.data, { saved: true }).length > 0;
     const all = () => { setFilter({ type: 'all', saved: false }); savedCtl.focus({ preventScroll: true }); };
     if (!anySaved) return empty('No saved meals yet', 'Use the bookmark on any meal to keep it here.', btn('Show all meals', { kind: 'solid', onclick: all }));
@@ -346,7 +358,7 @@ export function render(root, params, { store }) {
       clear(methodBody,
         list.length > 1 ? h('ol', { class: 'steps' }, list.map((s) => h('li', null, s))) : h('p', null, list[0]),
         m.summary && recipe && h('p', { class: 'hint' }, 'This is the short version. The recipe has the full ingredients and steps.'),
-        m.summary && recipe && extLink(m.swap ? 'Open the original recipe' : 'Open the full recipe', recipe.url, { class: 'btn solid' }));
+        m.summary && recipe && extLink(m.swap && meal.links.some((l) => l.url === recipe.url) ? 'Open the original recipe' : 'Open the full recipe', recipe.url, { class: 'btn solid' }));
       clear(sourceBody, [recipe, ...others].filter(Boolean).map((l) =>
         h('li', null, extLink(l.name, l.url, { class: 'row food-source' }))));
       inputs.forEach((r, k) => { r.checked = k === i; });
@@ -356,7 +368,7 @@ export function render(root, params, { store }) {
 
   // ---- Start ----
   const hiddenByFilters = open !== null && wide.matches && !visible().some((m) => m.id === open);
-  if (hiddenByFilters) { Object.assign(filters, { type: 'all', saved: false }); remember(); }
+  if (hiddenByFilters) { Object.assign(filters, { type: 'all', saved: false, query: '' }); remember(); }
   paintList();
   paintDetail();
   // After the shell has attached the view, scrolled to the top and focused the page heading.

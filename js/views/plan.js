@@ -1,9 +1,10 @@
 // Edit plan: week editor, progression tips, timer sound, backups, installing and privacy.
 import { h, icon, btn, card, clear, sheet, toast, field, announce, plural } from '../ui.js';
-import { WORKOUTS } from '../programme.js';
+import { allWorkouts, isBuiltIn, workoutOf } from '../programme.js';
+import { hasDraft, workoutFacts } from './builder.js';
 import { fmt, weekDays, dayIndex } from '../dates.js';
-import { setDay, totals, trained } from '../training.js';
-import { MAX_SIZE, exportText, fileName, readBackup } from '../backup.js';
+import { planOf, setDay, totals } from '../training.js';
+import { MAX_SIZE, exportText, fileName, readBackup, summarise } from '../backup.js';
 import { isStandalone, isIOS } from '../pwa.js';
 
 const TIPS = [
@@ -17,14 +18,14 @@ const steps = (...items) => h('ol', { class: 'plan-steps' }, items.map(i => h('l
 
 export function render(root, params, ctx) {
   const { store } = ctx;
-  const week = weekEditor(ctx), sound = soundCard(store), backup = backupCard(ctx, () => sync()), privacy = privacyCard(store);
-  const sync = () => { week.sync(); sound.sync(); backup.sync(); privacy.sync(); };
+  const week = weekEditor(ctx), mine = ownCard(ctx), sound = soundCard(store), backup = backupCard(ctx, () => sync()), privacy = privacyCard(store);
+  const sync = () => { week.sync(); mine.sync(); sound.sync(); backup.sync(); privacy.sync(); };
   root.append(
     h('header', { class: 'plan-head' },
       h('a', { class: 'btn small quiet plan-back', href: '#/overview' }, icon('left', 20), 'Overview'),
       h('h1', { tabindex: '-1' }, 'Edit plan')),
     h('div', { class: 'plan-cols' },
-      h('div', { class: 'plan-col' }, week.el,
+      h('div', { class: 'plan-col' }, week.el, mine.el,
         card('How to progress', {}, h('ul', { class: 'plan-tips' }, TIPS.map(([a, b]) => h('li', null, h('strong', null, a), ' ', b)))), sound.el),
       h('div', { class: 'plan-col' }, backup.el, moveCard(), isStandalone() ? '' : installCard(), privacy.el)));
   if (params[0] === 'backup') requestAnimationFrame(() => backup.el.scrollIntoView());
@@ -35,28 +36,35 @@ export function render(root, params, ctx) {
 
 function weekEditor({ store, today }) {
   const names = weekDays(today()).map(d => fmt(d, 'weekday')), now = dayIndex(today());
-  const group = kind => h('optgroup', { label: kind === 'gym' ? 'Gym' : 'Home' }, WORKOUTS.filter(w => w.kind === kind).map(w => h('option', { value: w.id }, w.title)));
+  const groups = () => ['Gym', 'Home'].flatMap(label => [false, true].map(own => {
+    const list = allWorkouts(store.data).filter(w => w.kind === label.toLowerCase() && !!w.own === own);
+    return list.length ? h('optgroup', { label: own ? `${label}, your own` : label }, list.map(w => h('option', { value: w.id }, w.title))) : [];
+  }));
   // The select covers its whole row, so a tap anywhere on a day opens the list.
   const rows = names.map((name, i) => {
     const tag = h('span', { class: 'plate on', 'aria-hidden': 'true' });
-    const select = h('select', { 'aria-label': `${name} workout`, onchange: () => change(i, Number(select.value)) }, group('gym'), group('home'));
+    const select = h('select', { 'aria-label': `${name} workout`, onchange: () => change(i, Number(select.value)) }, groups());
     const el = h('li', { class: 'pw-row' }, select, tag, h('span', { class: 'pw-day', 'aria-hidden': 'true' }, i === now ? `${name}, today` : name), icon('down', 20));
     return { el, tag, select };
   });
-  const sync = () => rows.forEach((r, i) => {
-    const w = WORKOUTS[store.data.plan[i]];
+  const choices = () => allWorkouts(store.data).filter(w => w.own).map(w => w.id + w.kind + w.title).join('|');
+  let listed = choices();
+  const sync = () => rows.forEach((r, i, { length }) => {
+    const w = workoutOf(store.data, planOf(store.data)[i]);
+    if (listed !== choices()) { clear(r.select, groups()); if (i === length - 1) listed = choices(); }
     r.select.value = String(w.id);
     r.select.classList.toggle('long', w.title.length > 15);
     if (r.el.dataset.kind !== w.kind) { r.el.dataset.kind = w.kind; r.tag.dataset.kind = w.kind; clear(r.tag, icon(w.kind, 19)); }
   });
-  const flash = (...ids) => ids.forEach(i => { const { el } = rows[i]; el.classList.remove('pw-moved'); void el.offsetWidth; el.classList.add('pw-moved'); });
+  const flash = (...ids) => ids.filter(i => i >= 0).forEach(i => { const { el } = rows[i]; el.classList.remove('pw-moved'); void el.offsetWidth; el.classList.add('pw-moved'); });
   function change(day, pid) {
     let before, from;
-    const saved = store.update(D => { before = [...D.plan]; from = before.indexOf(pid); setDay(D, day, pid); });
-    if (from === day) return sync();
+    const saved = store.update(D => { before = planOf(D); from = isBuiltIn(pid) ? before.indexOf(pid) : -1; setDay(D, day, pid); });
+    if (before[day] === pid) return sync();
     sync(); flash(day, from);
     if (!saved) return toast(store.status.message, { kind: 'error', ms: 10000 });
-    toast(`${names[day]} is now ${WORKOUTS[pid].title}. ${names[from]} is ${WORKOUTS[before[day]].title}.`, {
+    const title = id => workoutOf(store.data, id)?.title;
+    toast(from >= 0 ? `${names[day]} is now ${title(pid)}. ${names[from]} is ${title(before[day])}.` : `${names[day]} is now ${title(pid)}, instead of ${title(before[day])}.`, {
       action: 'Undo', onAction: () => {
         store.update(D => { D.plan = before; });
         sync(); flash(day, from); rows[day].select.focus({ preventScroll: true }); announce('Week put back as it was');
@@ -64,7 +72,25 @@ function weekEditor({ store, today }) {
     });
   }
   sync();
-  return { sync, el: card('Your week', {}, h('p', { class: 'hint pw-hint' }, 'Tap a day and pick its workout. The two days trade places, so you always keep 4 gym and 3 home days. Past workouts stay as they are.'), h('ol', { class: 'pw' }, rows.map(r => r.el))) };
+  return { sync, el: card('Your week', {}, h('p', { class: 'hint pw-hint' }, 'Tap a day and pick its workout. If another day has it, the two trade places. Past workouts stay as they are.'), h('ol', { class: 'pw' }, rows.map(r => r.el))) };
+}
+
+/* The user's own workouts */
+
+function ownCard({ store, today }) {
+  const body = h('div'), days = weekDays(today()).map(d => fmt(d, 'weekday').slice(0, 3));
+  const sync = () => {
+    const D = store.data, plan = planOf(D), list = allWorkouts(D).filter(w => w.own), draft = hasDraft(D, 'new');
+    clear(body, list.length > 0 && h('ul', { class: 'own-list' }, list.map(w => {
+      const on = days.filter((_, i) => plan[i] === w.id).join(', ');
+      return h('li', { class: 'own-row', 'data-kind': w.kind }, h('span', { class: 'plate on', 'aria-hidden': 'true' }, icon(w.kind, 19)),
+        h('span', { class: 'bd-w' }, h('b', null, w.title), h('small', null, `${hasDraft(D, w.id) ? 'Unsaved changes. ' : ''}${workoutFacts(w)}${on ? `. ${on}` : ''}`)),
+        h('a', { class: 'btn quiet small', href: `#/build/${w.id}`, 'aria-label': `Edit ${w.title}` }, 'Edit'));
+    })), !list.length && h('p', { class: 'hint' }, 'Choose your own exercises, sets and rests, or change a copy of a workout above.'),
+    h('div', { class: 'own-go' }, h('a', { class: `btn ${draft ? 'solid' : 'quiet'}`, href: '#/build' }, icon(draft ? 'edit' : 'plus', 20), draft ? 'Carry on building' : 'Build a workout')));
+  };
+  sync();
+  return { sync, el: card('Your workouts', { class: 'plan-own' }, body) };
 }
 
 /* Sound */
@@ -85,11 +111,6 @@ function soundCard(store) {
 
 /* Backups */
 
-function deviceSummary(D) {
-  const { workouts, sets } = totals(D);
-  const dates = [...Object.entries(D.logs).filter(([, l]) => trained(l)).map(([k]) => k.slice(0, 10)), ...Object.keys(D.body)].sort();
-  return { workouts, sets, checkins: Object.keys(D.body).length, meals: D.stars.length, from: dates[0] ?? null, to: dates.at(-1) ?? null };
-}
 const year = d => `${fmt(d, 'dm')} ${d.slice(0, 4)}`.replaceAll(' ', '\u00a0');
 const when = iso => { const d = new Date(iso); return Number.isNaN(d.getTime()) ? 'earlier' : d.toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }); };
 
@@ -142,14 +163,14 @@ function backupCard({ store, today }, sync) {
     } })] });
   }
   function preview({ data, summary: b, warnings = [] }, title, column) {
-    const a = deviceSummary(store.data), blank = !a.workouts && !a.checkins && !a.meals;
+    const a = summarise(store.data), blank = !a.workouts && !a.checkins && !a.meals && !a.own;
     const line = (label, key) => h('tr', null, h('th', { scope: 'row' }, label), h('td', null, String(a[key])), h('td', null, String(b[key])));
     const range = x => (x.from ? (x.from === x.to ? year(x.from) : `${year(x.from)} to ${year(x.to)}`) : 'None');
-    const less = b.workouts < a.workouts || b.checkins < a.checkins;
+    const less = b.workouts < a.workouts || b.checkins < a.checkins || b.own < a.own;
     const s = sheet(title, [
       h('table', { class: 'bk-cmp' }, h('caption', { class: 'sr' }, `What is on this device compared with the ${column.toLowerCase()}`),
         h('thead', null, h('tr', null, h('td', null), h('th', { scope: 'col' }, 'This device'), h('th', { scope: 'col' }, column))),
-        h('tbody', null, line('Workouts', 'workouts'), line('Sets', 'sets'), line('Check-ins', 'checkins'), line('Saved meals', 'meals'),
+        h('tbody', null, line('Workouts', 'workouts'), line('Sets', 'sets'), line('Check-ins', 'checkins'), line('Saved meals', 'meals'), a.own + b.own > 0 && line('Your own workouts', 'own'),
           h('tr', { class: 'bk-dates' }, h('th', { scope: 'row' }, 'Dates'), h('td', null, range(a)), h('td', null, range(b))))),
       less ? h('p', { class: 'bk-note' }, icon('warn', 20), h('span', null, `This ${column.toLowerCase()} has fewer records than this device.`)) : [],
       warnings.length ? h('details', { class: 'bk-warn' }, h('summary', null, icon('info', 20), `${plural(warnings.length, 'note')} about this backup`, icon('down', 18)), h('ul', null, warnings.map(w => h('li', null, w)))) : [],
@@ -162,7 +183,7 @@ function backupCard({ store, today }, sync) {
     if (store.data === before) return fail(store.status.message || 'The backup could not be restored. Nothing has changed.');
     if (!saved) return fail(`The backup is open but not saved. ${store.status.message}`);
     fail('');
-    toast(`Restored ${plural(deviceSummary(store.data).workouts, 'workout')}. Your earlier records are kept.`, {
+    toast(`Restored ${plural(summarise(store.data).workouts, 'workout')}. Your earlier records are kept.`, {
       action: 'Undo', onAction: () => {
         const ok = store.restoreRecovery();
         changed();
@@ -174,7 +195,7 @@ function backupCard({ store, today }, sync) {
     const r = store.recovery();
     clear(previous, r && [h('h3', null, 'Previous copy'),
       h('p', { class: 'hint' }, `Kept ${when(r.savedAt)}, with ${plural(totals(r.data).workouts, 'workout')} and ${plural(Object.keys(r.data.body).length, 'check-in')}.`),
-      btn('Restore the previous copy', { ico: 'undo', class: 'wide', onclick: () => preview({ data: r.data, summary: deviceSummary(r.data) }, 'Restore previous copy', 'Previous copy') })]);
+      btn('Restore the previous copy', { ico: 'undo', class: 'wide', onclick: () => preview({ data: r.data, summary: summarise(r.data) }, 'Restore previous copy', 'Previous copy') })]);
   };
   show();
   const el = card('Back up and restore', { id: 'backup' },

@@ -49,12 +49,35 @@ const all = [
     assert.equal(boxes.length, 3);
     assert.ok(boxes.every(([y, h, w]) => y === boxes[0][0] && h >= 44 && w >= 44));
     await choose(p, 'Meal type', 'Dinner'); await choose(p, 'Sort by', 'protein-down');
-    assert.equal((await names(p))[0], 'Penne with beef mince');
-    assert.match(await text(p, '.food-count'), /9 meals · Protein, highest first/);
+    const dinners = MEALS.filter((m) => m.type === 'Dinner').sort((a, b) => b.n.protein - a.n.protein);
+    assert.equal((await names(p))[0], dinners[0].title);
+    assert.equal(await text(p, '.food-count'), `${dinners.length} meals · Protein, highest first`);
     await p.reload(); await p.waitFor('.meal');
-    assert.equal((await names(p)).length, 9);
+    assert.equal((await names(p)).length, dinners.length);
     await p.use('.food-reset');
     assert.equal((await names(p)).length, MEALS.length);
+  }),
+  test('search finds meals and swaps, survives opening one, and clears', '#/food', { ...PHONE, width: 320 }, async (p) => {
+    const type = (value) => p.evaluate((v) => {
+      const el = document.querySelector('.food-search');
+      el.focus(); el.value = v; el.dispatchEvent(new Event('input', { bubbles: true }));
+    }, value);
+    const box = await p.evaluate(() => { const el = document.querySelector('.food-search'); return [el.offsetHeight, parseFloat(getComputedStyle(el).fontSize)]; });
+    assert.ok(box[0] >= 44 && box[1] >= 16);
+    await type('mutton');
+    assert.deepEqual(await names(p), ['Slow-cooked lamb nihari']);
+    assert.equal(await p.evaluate(() => document.activeElement.className), 'food-search', 'typing keeps its focus');
+    await p.use('[data-f="open-124"]');
+    await p.use('.food-back');
+    await p.waitFor(() => location.hash === '#/food' && document.querySelector('.meal')?.checkVisibility());
+    assert.deepEqual(await names(p), ['Slow-cooked lamb nihari']);
+    await type('zzz');
+    assert.match(await text(p, '.food-none'), /No meals found/);
+    await p.use('.food-none .btn');
+    assert.equal((await names(p)).length, MEALS.length);
+  }),
+  test('a swap with its own recipe is not called the original recipe', '#/food/122', { ...PHONE, data: { mealSwaps: { 122: 1 } } }, async (p) => {
+    assert.match(await text(p, '.food-method'), /Open the full recipe/);
   }),
   test('Saved: empty states, undo, and retired meals are kept', '#/food', { ...PHONE, data: { stars: [998] } }, async (p) => {
     await p.use('.food-bar button');

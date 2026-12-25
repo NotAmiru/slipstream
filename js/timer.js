@@ -2,7 +2,7 @@
 // time, so a timer carries on through a locked phone, a reload or another tab.
 import { store } from './store.js';
 import { todayStr } from './dates.js';
-import { WORKOUTS } from './programme.js';
+import { kindOf, workoutOf } from './programme.js';
 import { underWay } from './training.js';
 import { h, icon, clear, announce } from './ui.js';
 
@@ -21,7 +21,7 @@ const rowOf = (D, t) => {
   const ex = D.logs?.[t.key]?.ex?.[t.ex];
   return ex && ex.n === t.name ? ex.rows?.[t.set] ?? null : null;
 };
-export const restFor = (key, i) => WORKOUTS[pidOf(key)]?.exercises[i]?.rest ?? 60;
+export const restFor = (key, i) => workoutOf(store.data, pidOf(key))?.exercises[i]?.rest ?? 60;
 export const complete = log => log.ex.every(e => e.rows.every(r => r.ok === true));
 
 /** The set to do next, starting from exercise i and wrapping round. Null when everything is ticked. */
@@ -40,7 +40,7 @@ export function settle(log, key, at = Date.now()) {
 }
 export const workoutHash = (key) => {
   const date = key.slice(0, 10), pid = pidOf(key);
-  return `#/${WORKOUTS[pid]?.kind ?? 'gym'}/${pid}${date === todayStr() ? '' : `?date=${date}`}`;
+  return `#/${kindOf(store.data, pid) ?? 'gym'}/${pid}${date === todayStr() ? '' : `?date=${date}`}`;
 };
 export const clock = s => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
 const spoken = s => {
@@ -217,7 +217,7 @@ function paint(t, left) {
     parts.bar = h('i');
     const act = (label, cls, fn, aria, id) => { const b = dockButton(label, cls, fn, aria); b.dataset.t = id; return b; };
     const words = [h('b', null, title), text && h('span', null, text)];
-    clear(box, h('section', { class: 'tdock', 'aria-label': 'Timer', dataset: { mode, kind: WORKOUTS[pidOf(src.key)]?.kind ?? 'gym' } },
+    clear(box, h('section', { class: 'tdock', 'aria-label': 'Timer', dataset: { mode, kind: kindOf(store.data, pidOf(src.key)) ?? 'gym' } },
       h('div', { class: 't-bar', 'aria-hidden': 'true' }, t && parts.bar),
       t ? parts.time : icon(mode === 'side' ? 'swap' : 'check', 30),
       inView ? h('p', { class: 't-info' }, words)

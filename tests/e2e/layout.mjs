@@ -10,9 +10,10 @@ import { startServer } from '../serve.mjs';
 import { launch } from './browser.mjs';
 import { addDays, dayIndex } from '../../js/dates.js';
 import { WORKOUTS } from '../../js/programme.js';
-import { buildLog, logKey } from '../../js/training.js';
+import { buildLog, logKey, setDay } from '../../js/training.js';
 import { emptyData } from '../../js/store.js';
 import { exportText } from '../../js/backup.js';
+import { libraryEntry, saveWorkout, typedEntry } from '../../js/custom.js';
 import { MEALS } from '../../js/meals.js';
 
 const list = (v, all) => (process.env[v] ? process.env[v].split(',') : all);
@@ -56,6 +57,19 @@ const timer = (D, pid, extra) => {
 };
 const unverified = MEALS.map((m) => ({ id: m.id, i: m.swaps.findIndex((s) => !s.n) + 1 })).find((x) => x.i > 0);
 const swapped = () => { const D = seeded(); D.mealSwaps = { [unverified.id]: unverified.i }; return D; };
+
+/** Workouts of the user's own, with names as long as they can be. */
+const SLED = typedEntry('Sled push', { weighted: true });
+const PUSH = { title: 'Push day', kind: 'gym', warmup: '5 minutes on the bike.', exercises: [...['Barbell bench press', 'Lying dumbbell triceps extension', 'Plank'].map(libraryEntry), SLED, typedEntry('Copenhagen hold', { time: true, each: true })] };
+const LONG = { title: 'Heavy chest, shoulders and triceps night', kind: 'gym', warmup: '', exercises: [typedEntry('Single-arm half-kneeling landmine press with', { weighted: true, each: true }), libraryEntry('Deadlift')] };
+const WORD = { title: 'Pneumonoultramicroscopicsilicovolcanocon', kind: 'home', warmup: '', exercises: [libraryEntry('Push-up')] };
+function own(day) {
+  const D = seeded();
+  for (const w of [PUSH, LONG, WORD]) saveWorkout(D, w, { now: 5 });
+  setDay(D, dayIndex(TODAY), day ?? 100);
+  return D;
+}
+const drafted = () => { const D = own(); D.builds = { new: { ...structuredClone(PUSH), title: 'Shoulders and triceps' } }; return D; }; // a name field scrolls when the name is longer than a small phone
 
 const tap = (selector, options) => (page) => page.click(selector, options);
 const SCREENS = {
@@ -109,6 +123,29 @@ const STATES = [
       await p.click('dialog .btn.primary'); await p.waitFor('dialog .bk-cmp');
     },
   },
+  { name: 'build-empty', data: emptyData, hash: '#/build' },
+  { name: 'build', data: drafted, hash: '#/build' },
+  { name: 'build-open', data: drafted, hash: '#/build', act: async (p) => { await p.click('[data-f="ex-1"]'); await p.evaluate(() => document.querySelector('.bd-edit').scrollIntoView({ block: 'center' })); } },
+  { name: 'build-own-exercise', data: drafted, hash: '#/build', act: async (p) => { await p.click('[data-f="ex-3"]'); await p.evaluate(() => document.querySelector('.bd-edit').scrollIntoView({ block: 'center' })); } },
+  { name: 'build-errors', data: emptyData, hash: '#/build', act: async (p) => { await p.click('[data-f="save"]'); await p.evaluate(() => document.activeElement.blur()); } },
+  { name: 'build-edit', data: () => own(), hash: '#/build/100' },
+  { name: 'build-removed', data: drafted, hash: '#/build', act: async (p) => { await p.click('[data-f="ex-1"]'); await p.click('[data-f="remove-1"]'); await p.waitFor('.toast'); } },
+  { name: 'build-missing', data: emptyData, hash: '#/build/555' },
+  { name: 'build-saved', data: () => own(), hash: '#/build/100/saved' },
+  { name: 'build-saved-long', data: () => own(), hash: '#/build/101/saved' },
+  { name: 'build-saved-word', data: () => own(), hash: '#/build/102/saved' },
+  { name: 'sheet-build-add', data: drafted, hash: '#/build', act: tap('[data-f="add"]'), sheet: true, below: 1000 },
+  { name: 'sheet-build-own', data: drafted, hash: '#/build', act: async (p) => { await p.click('[data-f="add"]'); await p.type('.bd-find input', 'wood chop'); await p.click('.bd-own'); }, sheet: true, below: 1000 },
+  { name: 'build-own-form', data: drafted, hash: '#/build', act: async (p) => { if (await p.evaluate(() => innerWidth >= 1000)) await p.click('.bd-own'); } },
+  { name: 'sheet-build-copy', data: () => own(), hash: '#/build', act: tap('[data-f="copy"]'), sheet: true },
+  { name: 'plan-own', data: drafted, hash: '#/plan' },
+  { name: 'gym-own', data: () => own(), hash: '#/gym/100' },
+  { name: 'gym-own-long', data: () => own(), hash: '#/gym/101' },
+  { name: 'home-own-word', data: () => own(), hash: '#/home/102' },
+  { name: 'sheet-list-own', data: () => own(), hash: '#/gym/101', act: tap('[data-f="list"]'), sheet: true, below: 1000 },
+  { name: 'overview-own', data: () => own(), hash: '#/overview' },
+  { name: 'overview-own-long', data: () => own(101), hash: '#/overview' },
+  { name: 'overview-own-word', data: () => own(102), hash: '#/overview' },
 ].filter((s) => list('ONLY', [s.name]).includes(s.name));
 
 /* Checks, run inside the page. Each returns readable problems. */
@@ -143,7 +180,7 @@ function audit({ contrast, zoomed, roomy }) {
       for (const r of range.getClientRects()) {
         if (r.width < 1) continue;
         const clamp = el.closest(cutOnPurpose)?.getBoundingClientRect();
-        const pane = el.closest('.sheet-body, .food-detail, .wk-sets ol'), view = pane && getComputedStyle(pane).overflowY === 'auto' && pane.getBoundingClientRect();
+        const pane = el.closest('.sheet-body, .food-detail, .bd-side .bd-results, .wk-sets ol'), view = pane && getComputedStyle(pane).overflowY === 'auto' && pane.getBoundingClientRect();
         if (view && pane.matches('ol') && ((roomy || pane.children.length > 3) && (r.left < view.left || r.right > view.right))) continue;
         if (view && (r.top + r.bottom < view.top * 2 || r.top + r.bottom > view.bottom * 2)) continue; // scrolled out of its own pane
         if (clamp && (r.top + r.bottom > clamp.bottom * 2 || r.left > clamp.right)) continue;
@@ -165,7 +202,7 @@ function audit({ contrast, zoomed, roomy }) {
       if (s.overflowY === 'hidden' && (l.top < b.top - 1 || l.bottom > b.bottom + 1)) add('clipped', `${id(l.el)} is cut by ${id(p)}`);
     }
   }
-  const fixed = (el) => el.closest('.nav, .dock, .toasts, dialog, .food-bar')?.className;
+  const fixed = (el) => el.closest('.nav, .dock, .toasts, dialog, .food-bar, .bd-foot')?.className;
   for (let i = 0; i < lines.length; i++) for (let j = i + 1; j < lines.length; j++) {
     const a = lines[i], b = lines[j];
     if (a.el === b.el || fixed(a.el) !== fixed(b.el) || !meets(a, b)) continue;
@@ -181,7 +218,7 @@ function audit({ contrast, zoomed, roomy }) {
     return after.position === 'absolute' && after.inset === '0px' && el.localName === 'a' ? el.closest('li, .card').getBoundingClientRect() : r;
   };
   // Parts of a scrolling pane that are out of sight for now are not on top of anything.
-  const inView = (el) => { const pane = el.closest('.sheet-body, .food-detail, .wk-sets ol'), b = pane && getComputedStyle(pane).overflowY === 'auto' && pane.getBoundingClientRect(), r = el.getBoundingClientRect(); return !b || (r.top >= b.top - 1 && r.bottom <= b.bottom + 1 && r.left >= b.left - 1 && r.right <= b.right + 1); };
+  const inView = (el) => { const pane = el.closest('.sheet-body, .food-detail, .bd-side .bd-results, .wk-sets ol'), b = pane && getComputedStyle(pane).overflowY === 'auto' && pane.getBoundingClientRect(), r = el.getBoundingClientRect(); return !b || (r.top >= b.top - 1 && r.bottom <= b.bottom + 1 && r.left >= b.left - 1 && r.right <= b.right + 1); };
   const boxes = controls.filter(inView).map((el) => ({ el, ...shrink(box(el), 0, 0) }));
   for (const b of boxes) {
     const w = b.right - b.left, h = b.bottom - b.top;
@@ -351,7 +388,7 @@ function endOfPage() {
   const out = [], bars = [...document.querySelectorAll('.nav, .tdock, .toast')].filter((el) => el.checkVisibility()).map((el) => ({ el, r: el.getBoundingClientRect() }));
   const things = [...document.querySelectorAll('#main :is(p, a, button, input, select, li, summary, h2, dd)')].filter((el) => el.checkVisibility() && !el.closest('.sr') && el.getBoundingClientRect().width > 1);
   const pinned = (el) => { for (let p = el; p; p = p.parentElement) if (getComputedStyle(p).position === 'fixed') return true; return false; };
-  const loose = things.filter((el) => !pinned(el) && !(el.closest('.food-detail') && getComputedStyle(el.closest('.food-detail')).overflowY === 'auto')); // that pane scrolls by itself and stops above the dock
+  const loose = things.filter((el) => !pinned(el) && !(el.closest('.food-detail') && getComputedStyle(el.closest('.food-detail')).overflowY === 'auto') && !el.closest('.bd-side .bd-results')); // those panes scroll by themselves
   for (const { el, r } of bars) {
     if (el.matches('.nav') && r.height > innerHeight / 2) continue; // the desktop sidebar
     const last = Math.max(...loose.filter((x) => { const b = x.getBoundingClientRect(); return !x.contains(el) && !el.contains(x) && b.left < r.right && b.right > r.left; }).map((x) => x.getBoundingClientRect().bottom));

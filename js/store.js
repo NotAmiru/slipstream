@@ -1,5 +1,6 @@
 // Saves everything on this device. The data stays usable in memory whatever happens to storage.
 import { emptyData, isObject, isPlan, isTimer } from './backup.js';
+import { checkCustom, isCustomId, isDraft, renumber, rescue } from './custom.js';
 
 export { emptyData };
 
@@ -40,6 +41,7 @@ function open(source) {
   };
   reset('plan', isPlan(data.plan));
   for (const key of ['logs', 'body', 'profile', 'draft', 'mealSwaps']) reset(key, isObject(data[key]));
+  openOwn(data, damaged);
   reset('stars', Array.isArray(data.stars));
   if (typeof data.sound !== 'boolean') data.sound = base.sound;
   if (!isTimer(data.timer)) data.timer = null;
@@ -57,25 +59,39 @@ function open(source) {
   return { data, damaged };
 }
 
+/** The user's own workouts. They are optional, so nothing is added when there are none. */
+function openOwn(data, damaged) {
+  if (data.custom === null) delete data.custom;
+  if (data.custom !== undefined) {
+    let bad = !isObject(data.custom);
+    data.custom = bad ? {} : checkCustom(data.custom, () => { bad = true; });
+    if (bad) damaged.push('your own workouts');
+  }
+  if (data.customLast !== undefined && !isCustomId(data.customLast)) delete data.customLast;
+  if (data.builds !== undefined) data.builds = Object.fromEntries(Object.entries(isObject(data.builds) ? data.builds : {}).filter(([, d]) => isDraft(d)));
+}
+
 const same = (a, b) => a === b || JSON.stringify(a) === JSON.stringify(b);
-const NESTED = new Set(['logs', 'body', 'profile', 'draft', 'mealSwaps']);
+const NESTED = new Set(['logs', 'body', 'profile', 'draft', 'mealSwaps', 'custom', 'builds']);
+const WHOLE = new Set(['custom', 'builds']); // two versions of one workout are never mixed
 
 /**
  * Combines two versions of the data that both grew from base. Where both changed the same value, mine
  * wins and clash() is called. A workout or check-in missing from theirs is kept: a spare record can be
  * deleted again, a lost one cannot be typed back in.
  */
-function merge(base, mine, theirs, clash) {
-  const join = (b, m, t, keep) => {
+function merge(base, unique, theirs, clash) {
+  const mine = renumber(base, unique, theirs);
+  const join = (b, m, t, keep, whole) => {
     if (same(m, b)) return t === undefined && keep ? m : t;
     if (same(t, b) || same(m, t) || t === undefined) return m;
     if (m === undefined) return t;
     const lists = Array.isArray(m) && Array.isArray(t);
     // Sets of different exercises must never be mixed.
-    if (!(lists || (isObject(m) && isObject(t))) || m.n !== t.n) { clash(); return m; }
+    if (whole === 2 || !(lists || (isObject(m) && isObject(t))) || m.n !== t.n) { clash(); return m; }
     const out = lists ? [] : {};
     for (const key of new Set([...Object.keys(t), ...Object.keys(m)])) {
-      const value = join(b?.[key], m[key], t[key], keep);
+      const value = join(b?.[key], m[key], t[key], keep, whole && 2);
       if (value !== undefined) out[key] = value;
     }
     return out;
@@ -83,11 +99,15 @@ function merge(base, mine, theirs, clash) {
   const out = {};
   for (const key of new Set([...Object.keys(theirs), ...Object.keys(mine)])) {
     const [b, m, t] = [base?.[key], mine[key], theirs[key]];
-    if (NESTED.has(key)) out[key] = join(b, m, t, key === 'logs' || key === 'body');
+    if (key === 'customLast') continue; // settled below
+    if (NESTED.has(key)) {
+      const value = join(b, m, t, key === 'logs' || key === 'body' || key === 'custom', WHOLE.has(key) && 1);
+      if (value !== undefined) out[key] = value;
+    }
     else if (same(m, b)) out[key] = t ?? m;
     else { out[key] = m; if (!same(t, b) && !same(t, m)) clash(); }
   }
-  return out;
+  return rescue(out, mine, theirs, base);
 }
 
 /**

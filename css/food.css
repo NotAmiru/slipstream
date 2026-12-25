@@ -8,6 +8,7 @@ body[data-tab="food"] .main { max-width: 1480px; }
 .food-list { min-width: 0; }
 
 /* One row of controls, set as a ruled strip */
+.view-food .food-search { display: block; margin-bottom: 14px; }
 .food-bar { display: grid; grid-template-columns: 1.2fr 1fr .95fr; border-top: 2px solid var(--ink); border-bottom: 2px solid var(--ink); background: var(--bg); }
 .fctl { position: relative; display: flex; align-items: center; justify-content: center; gap: 7px; min-width: 0; min-height: 54px; padding: 0 6px; border: 0; background: none; color: var(--ink); font-size: 1rem; font-weight: 700; cursor: pointer; }
 .fctl, .fctl * { transition: none; }

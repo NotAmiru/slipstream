@@ -1,7 +1,8 @@
 // Backup files: writing, and strict checking of anything brought in from outside.
 import { isDate, todayStr } from './dates.js';
-import { DEFAULT_PLAN, WORKOUTS } from './programme.js';
-import { totals, trained } from './training.js';
+import { LIMITS, checkCustom, isCustomId, isDraft } from './custom.js';
+import { DEFAULT_PLAN, allWorkouts, isBuiltIn, workoutOf } from './programme.js';
+import { planOf, totals, trained } from './training.js';
 
 /** Far more than a device can store, so nobody's own backup is ever refused for its size. */
 export const MAX_SIZE = 25 * 1024 * 1024;
@@ -22,10 +23,12 @@ export const emptyData = () => ({
 });
 
 export const isObject = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
+/** Seven workout numbers: a built-in one at most once, the user's own as often as they like. */
 export const isPlan = (p) => Array.isArray(p) && p.length === 7
-  && [0, 1, 2, 3, 4, 5, 6].every((id) => p.includes(id));
+  && p.every((id, i) => Number.isInteger(id) && (isCustomId(id) || (isBuiltIn(id) && p.indexOf(id) === i)));
+const isWorkoutId = (id) => /^[0-6]$/.test(id) || isCustomId(id);
 export const isTimer = (t) => isObject(t) && t.v === 2 && (t.kind === 'rest' || t.kind === 'hold')
-  && typeof t.name === 'string' && /^\d{4}-\d{2}-\d{2}_[0-6]$/.test(t.key) && Number.isInteger(t.ex) && Number.isInteger(t.set)
+  && typeof t.name === 'string' && /^\d{4}-\d{2}-\d{2}_/.test(t.key) && isWorkoutId(t.key.slice(11)) && Number.isInteger(t.ex) && Number.isInteger(t.set)
   && Number.isFinite(t.end) && Number.isFinite(t.total);
 
 export function exportText(D, now = new Date()) {
@@ -125,14 +128,15 @@ function numeric(value, max) {
 function validate(D, warn) {
   const out = { ...emptyData(), ...D };
   if (!Object.hasOwn(D, 'plan')) warn('There is no weekly plan, so the standard week will be used.');
-  if (!isPlan(out.plan)) fail('The weekly plan is damaged: each of the 7 workouts should appear once.');
+  if (!isPlan(out.plan)) fail('The weekly plan is damaged: it should be 7 days, with no built-in workout twice.');
 
   for (const [key, label] of [['logs', 'workout'], ['body', 'check-in'], ['profile', 'profile'], ['draft', 'draft'], ['mealSwaps', 'ingredient swap']]) {
     if (out[key] === null || out[key] === undefined) out[key] = emptyData()[key];
     if (!isObject(out[key])) fail(`The ${label} section is not in the expected format.`);
   }
 
-  for (const [key, log] of Object.entries(out.logs)) checkLog(key, log, warn);
+  checkOwn(out, warn);
+  for (const [key, log] of Object.entries(out.logs)) checkLog(key, log, out, warn);
 
   for (const [date, entry] of Object.entries(out.body)) {
     if (!isDate(date)) fail(`Check-in ${quote(date)} does not have a real date.`);
@@ -180,12 +184,32 @@ function validate(D, warn) {
   return out;
 }
 
-function checkLog(key, log, warn) {
+/** The user's own workouts, the plan's use of them, and anything unfinished in the builder. */
+function checkOwn(out, warn) {
+  if (out.custom === null || out.custom === undefined) delete out.custom;
+  else {
+    if (!isObject(out.custom)) fail('Your own workouts are not in the expected format.');
+    if (Object.keys(out.custom).length > LIMITS.workouts) fail(`This backup has more than ${LIMITS.workouts} workouts of your own, which is too many to be real.`);
+    out.custom = checkCustom(out.custom, (name, problem) => fail(`Your workout ${quote(name)} ${problem}${problem.endsWith('.') ? '' : '.'}`));
+  }
+  if (out.customLast !== undefined && !(Number.isInteger(out.customLast) && isCustomId(out.customLast))) delete out.customLast;
+
+  const plan = planOf(out);
+  plan.forEach((id, i) => { if (id !== out.plan[i]) warn(`One day of the weekly plan used a workout that is not in this backup. It is now ${workoutOf(out, id).title}.`); });
+  out.plan = plan;
+
+  if (out.builds === null || out.builds === undefined) { delete out.builds; return; }
+  const builds = isObject(out.builds) ? Object.entries(out.builds) : [], good = builds.filter(([id, d]) => (id === 'new' || isCustomId(id)) && isDraft(d)).slice(0, LIMITS.workouts);
+  if (!isObject(out.builds) || good.length < builds.length) warn('An unfinished workout in the builder could not be read, so it was left out.');
+  out.builds = Object.fromEntries(good);
+}
+
+function checkLog(key, log, D, warn) {
   const date = key.slice(0, 10);
   const id = key.slice(11);
   if (!isDate(date) || key[10] !== '_' || !id) fail(`Workout ${quote(key)} does not have a real date.`);
   if (!isObject(log)) fail(`Workout ${key} is not in the expected format.`);
-  const known = /^[0-6]$/.test(id);
+  const workout = workoutOf(D, id), known = !!workout;
   if (!known) warn(`Workout ${key} is not in the current programme. It has been kept.`);
 
   if (log.date === undefined) log.date = date;
@@ -195,15 +219,15 @@ function checkLog(key, log, warn) {
   if (log.p === undefined || log.p === null) log.p = known ? Number(id) : id;
   else if (typeof log.p === 'string' && /^\d+$/.test(log.p)) log.p = Number(log.p);
   if (typeof log.p !== 'number' && typeof log.p !== 'string') fail(`Workout ${key} has an unreadable workout number.`);
-  if (String(log.p) !== id) warn(`Workout ${key} is also labelled ${quote(log.p)}. It will count as ${WORKOUTS[id]?.title ?? id}.`);
+  if (String(log.p) !== id) warn(`Workout ${key} is also labelled ${quote(log.p)}. It will count as ${workout?.title ?? id}.`);
 
   if (log.started !== undefined && log.started !== null && Number.isNaN(new Date(log.started).getTime())) {
     warn(`Workout ${key} has an unreadable start time. It has been kept as it is.`);
   }
   if (!Array.isArray(log.ex)) fail(`Workout ${key} has no list of exercises.`);
   if (log.ex.length > 100) fail(`Workout ${key} has too many exercises to be real.`);
-  if (known && log.ex.length !== WORKOUTS[id].exercises.length) {
-    warn(`Workout ${key} lists ${log.ex.length} of the usual ${WORKOUTS[id].exercises.length} exercises. It has been kept.`);
+  if (known && log.ex.length !== workout.exercises.length) {
+    warn(`Workout ${key} lists ${log.ex.length} of the usual ${workout.exercises.length} exercises. It has been kept.`);
   }
 
   log.ex.forEach((e, i) => {
@@ -234,7 +258,8 @@ function checkLog(key, log, warn) {
   });
 }
 
-function summarise(D) {
+/** What a set of records holds, for comparing a backup with this device. */
+export function summarise(D) {
   const { workouts, sets } = totals(D);
   const dates = [
     ...Object.entries(D.logs).filter(([, log]) => trained(log)).map(([key]) => key.slice(0, 10)),
@@ -245,6 +270,7 @@ function summarise(D) {
     sets,
     checkins: Object.keys(D.body).length,
     meals: D.stars.length,
+    own: allWorkouts(D).filter((w) => w.own).length,
     from: dates[0] ?? null,
     to: dates.at(-1) ?? null,
   };

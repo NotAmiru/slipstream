@@ -2,7 +2,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { MAX_SIZE, exportText, readBackup } from '../js/backup.js';
-import { buildLog } from '../js/training.js';
+import { buildLog, planOf, setDay } from '../js/training.js';
+import { workoutOf } from '../js/programme.js';
+import { content, deleteWorkout, libraryEntry, saveWorkout } from '../js/custom.js';
 import { CORRUPT_PREFIX, KEY, LEGACY_KEY, RECOVERY_KEY, createStore, emptyData } from '../js/store.js';
 
 class FakeStorage {
@@ -163,4 +165,94 @@ test('an old record with numbers for text moves across and stays put', () => {
   assert.deepEqual([data.logs[KEY1].ex[0].rows[0], data.body['2024-02-29'], data.mealSwaps, data.timer],
     [{ k: '60', r: '8', ok: true }, { k: '82.4', fat: '18' }, { 6: 2 }, null]);
   assert.equal(area.getItem(LEGACY_KEY), text);
+});
+
+/* The user's own workouts */
+
+const built = (title, ...names) => ({ title, kind: 'gym', warmup: '', exercises: names.map(libraryEntry) });
+const titles = (D) => Object.values(D.custom).map((w) => w.title).sort();
+
+test('own workouts: saved, reopened, and a damaged one is set aside without losing the rest', () => {
+  const area = start(emptyData()), a = tab(area);
+  a.store.update((D) => { saveWorkout(D, built('Push', 'Push-up')); saveWorkout(D, built('Pull', 'Pull-up')); setDay(D, 0, 100); });
+  assert.deepEqual(tab(area).store.data, a.store.data);
+  const record = JSON.parse(area.getItem(KEY));
+  record.data.custom[100].exercises = 'gone';
+  const text = JSON.stringify(record);
+  area.map.set(KEY, text);
+  const b = tab(area).store;
+  assert.deepEqual([Object.keys(b.data.custom), planOf(b.data)[0], b.status.state], [['101'], 0, 'recovered']);
+  assert.ok([...area.map].some(([k, v]) => k.startsWith(CORRUPT_PREFIX) && v === text));
+});
+
+test('own workouts: two tabs that each made one keep both, with their logs and days', () => {
+  const area = start(emptyData()), a = tab(area), b = tab(area), before = area.getItem(KEY);
+  a.store.update((D) => { saveWorkout(D, built('From A', 'Push-up'), { now: 1 }); });
+  area.map.set(KEY, before); // B saves without having seen it
+  b.store.update((D) => { saveWorkout(D, built('From B', 'Pull-up'), { now: 2 }); setDay(D, 0, 100); D.logs['2026-12-21_100'] = buildLog(D, '2026-12-21', 100, 1); });
+  a.fire('storage'); b.fire('storage');
+  for (const D of [stored(area), a.store.data, b.store.data]) {
+    assert.deepEqual(titles(D), ['From A', 'From B']);
+    const log = Object.entries(D.logs)[0], id = log[0].slice(11);
+    assert.equal(D.custom[id].title, 'From B', 'its log still belongs to it');
+    assert.equal(String(log[1].p), id);
+    assert.equal(String(planOf(D)[0]), id);
+    assert.equal(D.customLast, 101);
+  }
+  const settled = area.getItem(KEY);
+  a.fire('storage'); b.fire('storage');
+  assert.equal(area.getItem(KEY), settled);
+});
+
+test('own workouts: the renumbered one takes its logs, timer and draft along', () => {
+  const area = start(emptyData()), a = tab(area), b = tab(area);
+  area.limit = 0;
+  a.store.update((D) => {
+    saveWorkout(D, built('From A', 'Push-up'), { now: 1 }); setDay(D, 1, 100);
+    D.logs['2026-12-22_100'] = buildLog(D, '2026-12-22', 100, 1); D.builds = { 100: { ...built('From A, edited', 'Push-up') } };
+    D.timer = { v: 2, kind: 'rest', key: '2026-12-22_100', ex: 0, set: 0, name: 'Push-up', side: 1, sides: 1, halfway: false, total: 60, end: Date.now() + 60000 };
+  });
+  area.limit = Infinity;
+  b.store.update((D) => { saveWorkout(D, built('From B', 'Pull-up'), { now: 2 }); });
+  a.fire('storage');
+  const D = stored(area);
+  assert.deepEqual([D.custom[100].title, D.custom[101].title, D.custom[101].id], ['From B', 'From A', 101]);
+  assert.deepEqual([Object.keys(D.logs), D.plan[1], Object.keys(D.builds), D.timer.key], [['2026-12-22_101'], 101, ['101'], '2026-12-22_101']);
+  assert.equal(D.logs['2026-12-22_101'].p, 101);
+});
+
+test('own workouts: deleted in one tab while logged in another stays readable', () => {
+  const area = start(emptyData());
+  tab(area).store.update((D) => { saveWorkout(D, built('Push', 'Push-up'), { now: 1 }); });
+  const a = tab(area), b = tab(area), before = area.getItem(KEY);
+  a.store.update((D) => { deleteWorkout(D, 100); });
+  area.map.set(KEY, before);
+  b.store.update((D) => { D.logs['2026-12-21_100'] = buildLog(D, '2026-12-21', 100, 1); });
+  a.fire('storage'); b.fire('storage');
+  assert.equal(workoutOf(stored(area), 100).title, 'Push');
+  assert.ok(stored(area).logs['2026-12-21_100']);
+});
+
+test('own workouts: two edits of one workout are never mixed, and the other is kept', () => {
+  const area = start(emptyData());
+  tab(area).store.update((D) => { saveWorkout(D, built('Push', 'Push-up', 'Pec deck'), { now: 1 }); });
+  const a = tab(area), b = tab(area);
+  area.limit = 0;
+  a.store.update((D) => { saveWorkout(D, built('Push', 'Cable fly', 'Pec deck'), { id: 100 }); });
+  area.limit = Infinity;
+  b.store.update((D) => { saveWorkout(D, built('Push', 'Push-up', 'Deadlift'), { id: 100 }); });
+  a.fire('storage');
+  assert.equal(content(stored(area).custom[100]), content(built('Push', 'Cable fly', 'Pec deck')));
+  assert.equal(a.store.recovery().data.custom[100].exercises[1].name, 'Deadlift');
+  assert.equal(a.store.status.state, 'recovered');
+});
+
+test('own workouts: replacing records takes them, and undo brings them back', () => {
+  const s = tab(start(emptyData())).store;
+  s.update((D) => { saveWorkout(D, built('Mine', 'Push-up'), { now: 1 }); setDay(D, 0, 100); });
+  const before = structuredClone(s.data);
+  s.replace(readBackup(exportText(emptyData())).data);
+  assert.equal(s.data.custom, undefined);
+  s.restoreRecovery();
+  assert.deepEqual(s.data, before);
 });

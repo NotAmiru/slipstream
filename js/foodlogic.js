@@ -55,10 +55,16 @@ export function selectSwap(D, id, i) {
   else if (D.mealSwaps) delete D.mealSwaps[meal.id];
 }
 
-/** Resolved meals after filtering and sorting. Ties keep the default order in both directions. */
-export function listMeals(D, { type = 'all', saved = false, sort = 'default' } = {}) {
+/** Words to look for: lower case, without accents. */
+const plain = (s) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+const SEARCH = new Map(MEALS.map((m) => [m.id, plain([m, ...m.swaps].map((x) => `${x.title} ${x.desc}`).join(' '))]));
+
+/** Resolved meals after filtering, searching and sorting. Every word must appear in the meal or one of its swaps.
+ *  Ties keep the default order in both directions. */
+export function listMeals(D, { type = 'all', saved = false, sort = 'default', query = '' } = {}) {
+  const words = plain(query).split(/\s+/).filter(Boolean);
   const list = MEALS
-    .filter((m) => (type === 'all' || m.type === type) && (!saved || isSaved(D, m.id)))
+    .filter((m) => (type === 'all' || m.type === type) && (!saved || isSaved(D, m.id)) && words.every((w) => SEARCH.get(m.id).includes(w)))
     .map((m) => resolveMeal(D, m.id));
   const { dir } = SORTS.find((s) => s.value === sort) ?? {};
   if (!dir) return list;
@@ -83,7 +89,7 @@ export const timeText = (m) => (m.originalFigures ? `${duration(m.time)} origina
 export const steps = (method) => method.split(/(?<=\.)\s+(?=[A-Z])/);
 
 const IDEAS = MEALS.filter((m) => m.type !== 'Basic');
-const STRIDE = 5; // shares no factor with the 13 ideas, so all appear before any repeats
+const STRIDE = 5; // shares no factor with the 44 ideas, so all appear before any repeats
 
 /** One meal a day for Overview, chosen by the local date and shown with the selected swap. */
 export function mealIdea(D, date) {

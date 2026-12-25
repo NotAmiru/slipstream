@@ -1,6 +1,6 @@
 // Training rules: suggestions, progress, weeks, streaks and records. Pure functions over the data D.
 import { addDays, dayIndex, isDate, todayStr, weekDays, weekStart } from './dates.js';
-import { DEFAULT_PLAN, WORKOUTS, exerciseInfo } from './programme.js';
+import { DEFAULT_PLAN, WORKOUTS, allWorkouts, exerciseInfo, kindOf, ownInfo, ownWorkout, workoutOf } from './programme.js';
 
 const STREAK_DAYS = 3;
 const CARRY_MS = 5 * 3600e3; // how long a workout started late in the evening may run on past midnight
@@ -16,7 +16,6 @@ const isLog = (log) => !!log && typeof log === 'object' && Array.isArray(log.ex)
 const ticked = (rows) => rows.filter((r) => r?.ok === true);
 const setCount = (log) => log.ex.reduce((n, e) => n + ticked(e.rows).length, 0);
 const startedMs = (log) => new Date(log.started ?? 0).getTime() || 0;
-const kindOf = (pid) => WORKOUTS[pid]?.kind ?? null;
 
 // Retired exercises are not in the programme, so their own rows say whether they used weight.
 const isWeighted = (name, rows) => exerciseInfo(name)?.weighted ?? rows.some((r) => num(r?.k) > 0);
@@ -73,7 +72,7 @@ export function buildLog(D, date, pid, now = Date.now()) {
     date,
     p: Number(pid),
     started: Number(now),
-    ex: WORKOUTS[pid].exercises.map((e) => ({
+    ex: workoutOf(D, pid).exercises.map((e) => ({
       n: e.name, min: e.min, max: e.max, time: e.time, rows: freshRows(D, e, e.sets, date),
     })),
   };
@@ -81,10 +80,10 @@ export function buildLog(D, date, pid, now = Date.now()) {
 
 /**
  * What to do next, from the most recent earlier date with ticked sets of this exact exercise.
- * `last.rows` holds only ticked sets.
+ * `last.rows` holds only ticked sets. `weighted` and `step` describe an exercise the user added themselves.
  */
-export function suggest(D, name, { min, max, time = false, sets }, date) {
-  const info = exerciseInfo(name);
+export function suggest(D, name, { min, max, time = false, sets, weighted: loaded, step: by }, date) {
+  const info = exerciseInfo(name) ?? ownInfo({ name, weighted: loaded, step: by });
   const step = info?.step ?? null;
   const unit = time ? 'seconds' : 'reps';
 
@@ -108,7 +107,7 @@ export function suggest(D, name, { min, max, time = false, sets }, date) {
   }
 
   const done = ticked(source.rows);
-  const weighted = isWeighted(name, done);
+  const weighted = info?.weighted ?? isWeighted(name, done);
   const top = done.length >= sets && done.every((r) => num(r.r) >= max);
   const up = top && step !== null && done.every((r) => num(r.k) > 0);
 
@@ -146,18 +145,18 @@ export function suggest(D, name, { min, max, time = false, sets }, date) {
 }
 
 /** The original exercise followed by its swaps, each with its target for this slot. */
-export function swapOptions(pid, i, currentName) {
-  const e = WORKOUTS[pid]?.exercises[i];
+export function swapOptions(pid, i, currentName, D = null) {
+  const e = workoutOf(D, pid)?.exercises[i];
   if (!e) return [];
-  return [e, ...e.swaps].map(({ name, min, max, time }) => ({
-    name, min, max, time, sets: e.sets, rest: e.rest, original: name === e.name, current: name === currentName,
+  return [e, ...e.swaps].map(({ name, min, max, time, weighted, step }) => ({
+    name, min, max, time, ...(weighted !== undefined && { weighted }), ...(step !== undefined && { step }), sets: e.sets, rest: e.rest, original: name === e.name, current: name === currentName,
   }));
 }
 
 /** Changes slot i to another of its options, with fresh suggestions. Returns false if not possible. */
 export function swapExercise(D, log, i, name) {
   const ex = log.ex[i];
-  const spec = swapOptions(log.p, i).find((o) => o.name === name);
+  const spec = swapOptions(log.p, i, null, D).find((o) => o.name === name);
   if (!ex || !spec) return false;
   Object.assign(ex, {
     n: name, min: spec.min, max: spec.max, time: spec.time, rows: freshRows(D, spec, spec.sets, log.date),
@@ -179,12 +178,13 @@ export function removeSet(log, i) {
   return rows.length > 1 ? rows.pop() : null;
 }
 
-export function progress(log, pid) {
+/** D is only needed to count the sets of one of the user's own workouts that has not been started. */
+export function progress(log, pid, D = null) {
   const valid = isLog(log);
   const done = valid ? setCount(log) : 0;
   const total = valid
     ? log.ex.reduce((n, e) => n + e.rows.length, 0)
-    : (WORKOUTS[pid]?.exercises ?? []).reduce((n, e) => n + e.sets, 0);
+    : (workoutOf(D, pid)?.exercises ?? []).reduce((n, e) => n + e.sets, 0);
   return { done, total, state: done === 0 ? 'start' : done < total ? 'resume' : 'review' };
 }
 
@@ -205,7 +205,8 @@ function trainedDates(D) {
     const sets = setCount(log);
     if (!sets) continue;
     const day = map.get(date) ?? { gym: false, home: false, sets: 0 };
-    if (kindOf(pid)) day[kindOf(pid)] = true;
+    const kind = kindOf(D, pid);
+    if (kind) day[kind] = true;
     day.sets += sets;
     map.set(date, day);
   }
@@ -244,38 +245,66 @@ export function streak(D, today) {
   return n;
 }
 
-const planOf = (D) => (Array.isArray(D?.plan) && D.plan.length === 7 ? D.plan : DEFAULT_PLAN);
+/** A workout and the versions of it that came before, newest first. */
+export function versions(D, pid) {
+  const out = [];
+  for (let id = Number(pid); id && !out.includes(id); id = ownWorkout(D, id)?.replaces) out.push(id);
+  return out.length ? out : [Number(pid)];
+}
+/** The current version of one of the user's workouts, or null when it is gone. */
+const current = (D, pid) => allWorkouts(D).findLast((w) => w.own && versions(D, w.id).includes(Number(pid)))?.id ?? null;
+
+/** The built-in workout for a day that has lost its own: the day's usual one if it is free, then a free one of the same kind. */
+export function standIn(plan, day, kind) {
+  const free = WORKOUTS.filter((w) => !plan.includes(w.id));
+  return (free.find((w) => w.id === DEFAULT_PLAN[day]) ?? free.find((w) => w.kind === kind) ?? free[0])?.id ?? DEFAULT_PLAN[day];
+}
+/** The week as seven workouts that all exist, whatever has happened to the user's own. */
+export function planOf(D) {
+  if (!Array.isArray(D?.plan) || D.plan.length !== 7) return [...DEFAULT_PLAN];
+  const plan = D.plan.map((id) => (!kindOf(D, id) || ownWorkout(D, id)?.archived ? current(D, id) : Number(id)));
+  plan.forEach((id, i) => { if (id === null) plan[i] = standIn(plan, i, kindOf(D, D.plan[i])); });
+  return plan;
+}
 
 export const pidFor = (D, date) => planOf(D)[dayIndex(date)];
 
-/** Gives a day a workout by trading places with the day that had it. Returns false if not possible. */
+/**
+ * Gives a day a workout. A built-in one that another day has trades places with it; one of the user's own, or a
+ * built-in one that is not in the week, replaces what was there. Returns false if not possible.
+ */
 export function setDay(D, dayIdx, pid) {
-  const plan = [...planOf(D)];
-  const from = plan.indexOf(Number(pid));
-  if (from < 0 || !Number.isInteger(dayIdx) || dayIdx < 0 || dayIdx > 6) return false;
-  [plan[dayIdx], plan[from]] = [plan[from], plan[dayIdx]];
+  const plan = planOf(D), id = Number(pid), own = ownWorkout(D, pid);
+  if (!kindOf(D, pid) || own?.archived || !Number.isInteger(dayIdx) || dayIdx < 0 || dayIdx > 6) return false;
+  const from = own ? -1 : plan.indexOf(id);
+  if (from >= 0) plan[from] = plan[dayIdx];
+  plan[dayIdx] = id;
   D.plan = plan;
   return true;
 }
 
 /**
  * Which workout a Gym or Home tab opens on. `date` is when it is due, so it is later than today
- * when nothing of this kind was started or planned today.
+ * when nothing of this kind was started or planned today. A week with none of this kind gives the first one not done this week.
  */
 export function landing(D, kind, today) {
   const all = entries(D);
-  const started = all.filter((e) => e.date === today && kindOf(e.pid) === kind).at(-1);
+  const started = all.filter((e) => e.date === today && kindOf(D, e.pid) === kind).at(-1);
   if (started) return { pid: started.pid, date: today };
-  if (kindOf(pidFor(D, today)) === kind) return { pid: pidFor(D, today), date: today };
+  const plan = planOf(D), due = (date) => plan[dayIndex(date)];
+  if (kindOf(D, due(today)) === kind) return { pid: due(today), date: today };
 
   const monday = weekStart(today);
-  const doneThisWeek = new Set(all
+  const doneIds = new Set(all
     .filter((e) => e.date >= monday && e.date <= today && trained(e.log))
     .map((e) => e.pid));
+  const done = (pid) => versions(D, pid).some((id) => doneIds.has(id));
   const upcoming = Array.from({ length: 13 }, (_, i) => addDays(today, i + 1))
-    .filter((date) => kindOf(pidFor(D, date)) === kind);
-  const date = upcoming.find((d) => d >= addDays(monday, 7) || !doneThisWeek.has(pidFor(D, d)));
-  return { pid: pidFor(D, date), date };
+    .filter((date) => kindOf(D, due(date)) === kind);
+  const date = upcoming.find((d) => d >= addDays(monday, 7) || !done(due(d)));
+  if (date) return { pid: due(date), date };
+  const any = allWorkouts(D).filter((w) => w.kind === kind);
+  return { pid: (any.find((w) => !done(w.id)) ?? any[0]).id, date: today };
 }
 
 /**
@@ -286,7 +315,7 @@ export function landing(D, kind, today) {
 export function openOn(D, kind, { pid = null, date = null } = {}, now = Date.now()) {
   const today = todayStr(now);
   const yesterday = addDays(today, -1);
-  const asked = pid !== null && pid !== '' && kindOf(pid) === kind ? Number(pid) : null;
+  const asked = pid !== null && pid !== '' && kindOf(D, pid) === kind ? Number(pid) : null;
   const running = (id) => underWay(getLog(D, yesterday, id), yesterday, now);
   if (isDate(date) && date <= today) {
     const id = asked ?? landing(D, kind, today).pid;
@@ -294,7 +323,7 @@ export function openOn(D, kind, { pid = null, date = null } = {}, now = Date.now
   }
   if (asked !== null) return { pid: asked, date: !getLog(D, today, asked) && running(asked) ? yesterday : today };
   const next = landing(D, kind, today).pid;
-  const late = getLog(D, today, next) ? null : WORKOUTS
+  const late = getLog(D, today, next) ? null : allWorkouts(D, { archived: true })
     .filter((w) => w.kind === kind && running(w.id) && progress(getLog(D, yesterday, w.id), w.id).state !== 'review')
     .sort((a, b) => startedMs(getLog(D, yesterday, b.id)) - startedMs(getLog(D, yesterday, a.id)))[0];
   return late ? { pid: late.id, date: yesterday } : { pid: next, date: today };
@@ -365,7 +394,7 @@ export const loggedExercises = (D) => [...new Set(sessions(D).map((s) => s.name)
 export const pastWorkouts = (D) => entries(D).filter((e) => trained(e.log)).reverse()
   .map(({ key, date, pid, log }) => {
     const { done, total } = progress(log, pid);
-    return { key, date, pid, title: WORKOUTS[pid]?.title ?? 'Earlier workout', kind: WORKOUTS[pid]?.kind ?? 'gym', done, total, log };
+    return { key, date, pid, title: workoutOf(D, pid)?.title ?? 'Earlier workout', kind: kindOf(D, pid) ?? 'gym', done, total, log };
   });
 
 /** Volume is weight × reps exactly as logged, so one dumbbell counts once. */

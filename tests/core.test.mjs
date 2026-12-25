@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import * as dates from '../js/dates.js';
-import { DEFAULT_PLAN, EXERCISES, WORKOUTS, videoUrl } from '../js/programme.js';
+import { AREAS, DEFAULT_PLAN, EXERCISES, WORKOUTS, allWorkouts, infoFor, kindOf, libraryName, nameKey, videoUrl, workoutOf } from '../js/programme.js';
+import * as C from '../js/custom.js';
 import * as T from '../js/training.js';
 import { exportText, fileName, readBackup } from '../js/backup.js';
 import { createStore, emptyData, KEY, RECOVERY_KEY, LEGACY_KEY, CORRUPT_PREFIX } from '../js/store.js';
@@ -357,6 +358,195 @@ test('history works for retired exercises and totals add up', () => {
   assert.deepEqual(T.totals(D), { days: 2, workouts: 2, sets: 4, reps: 30, seconds: 30, volume: 725 });
 });
 
+/* The user's own workouts */
+
+const own = (name, extra) => ({ ...C.typedEntry(name, extra) });
+const PUSH = { title: 'Push day', kind: 'gym', warmup: '', exercises: [C.libraryEntry(BENCH), own('Sled push', { weighted: true }), C.libraryEntry('Plank')] };
+const HOME = { title: 'Garden', kind: 'home', warmup: '', exercises: [C.libraryEntry('Push-up')] };
+const withOwn = (...specs) => { const D = emptyData(); for (const s of specs) C.saveWorkout(D, s, { now: 5 }); return D; };
+
+test('own: the library is grouped once each, and typed names find it', () => {
+  const names = Object.values(AREAS).flat();
+  assert.deepEqual([...names].sort(), Object.keys(EXERCISES).sort());
+  assert.equal(new Set(names.map(nameKey)).size, names.length);
+  for (const typed of ['push ups', ' PUSH-UP ', 'Pushup']) assert.equal(libraryName(typed), 'Push-up');
+  assert.equal(libraryName('side plank (each side)'), 'Side plank, each side');
+  assert.equal(libraryName('constructor'), null);
+  assert.deepEqual(C.typedEntry('barbell bench press', { time: true }), { name: BENCH, sets: 3, min: 6, max: 8, time: false, rest: 150 });
+  assert.deepEqual(own('Sled  push', { weighted: true }), { name: 'Sled push', sets: 3, min: 8, max: 12, time: false, rest: 90, weighted: true });
+  assert.equal(own('Copenhagen hold', { time: true, each: true }).name, 'Copenhagen hold, each side');
+});
+
+test('own: nothing changes for someone who has built nothing', () => {
+  const D = emptyData();
+  assert.equal('custom' in D, false);
+  assert.deepEqual(allWorkouts(D), [...WORKOUTS]);
+  assert.deepEqual(T.planOf(D), [...DEFAULT_PLAN]);
+  assert.equal(workoutOf(D, 3), WORKOUTS[3]);
+  for (const id of [7, 99, 100, 'x', '', null, -1, 'length', '__proto__']) assert.deepEqual([workoutOf(D, id), kindOf(D, id)], [null, null], String(id));
+});
+
+test('own: IDs start at 100 and are never used twice', () => {
+  const D = withOwn(PUSH);
+  assert.deepEqual(Object.keys(D.custom), ['100']);
+  C.deleteWorkout(D, 100);
+  assert.deepEqual(D.custom, {});
+  assert.equal(C.saveWorkout(D, PUSH).id, 101, 'not even after it was deleted without a trace');
+  D.logs['2026-12-01_140'] = logOf('2026-12-01', 140, []);
+  assert.equal(C.saveWorkout(D, HOME).id, 141);
+  D.plan[0] = 200;
+  assert.equal(C.saveWorkout(D, HOME).id, 201);
+  D.logs['2026-12-01_9007199254740991'] = logOf('2026-12-01', 1, []);
+  assert.equal(C.saveWorkout(D, HOME).id, 202);
+});
+
+test('own: an unlogged workout is edited in place, a logged one gains a version', () => {
+  const D = withOwn(PUSH);
+  T.setDay(D, 0, 100); T.setDay(D, 3, 100);
+  D.custom[100].later = 'kept'; D.custom[100].exercises[0].later = 1;
+  assert.deepEqual(C.saveWorkout(D, D.custom[100], { id: 100 }), { id: 100, status: 'same' });
+  assert.deepEqual(C.saveWorkout(D, { ...D.custom[100], title: 'Push' }, { id: 100 }), { id: 100, status: 'updated' });
+  assert.deepEqual([D.custom[100].later, D.custom[100].exercises[0].later, D.custom[100].created], ['kept', 1, 5]);
+
+  const log = T.buildLog(D, '2026-12-21', 100, 1);
+  D.logs['2026-12-21_100'] = log; // begun, nothing ticked: that already counts
+  const was = structuredClone(D.custom[100]);
+  const { id, status } = C.saveWorkout(D, { ...PUSH, exercises: [C.libraryEntry('Deadlift')] }, { id: 100, base: C.content(was) });
+  assert.deepEqual([id, status, D.plan], [101, 'version', [101, 1, 2, 101, 4, 5, 6]]);
+  assert.deepEqual(D.custom[100], { ...was, archived: true });
+  assert.deepEqual([D.custom[101].later, D.custom[101].archived, D.custom[101].replaces], ['kept', undefined, 100]);
+  assert.deepEqual(allWorkouts(D).filter((w) => w.own).map((w) => w.id), [101]);
+  // The session under way still belongs to the old version, everywhere.
+  assert.equal(workoutOf(D, 100).exercises.length, 3);
+  assert.deepEqual(T.landing(D, 'gym', '2026-12-21'), { pid: 100, date: '2026-12-21' });
+  log.ex[0].rows[0].ok = true;
+  assert.equal(T.pastWorkouts(D)[0].title, 'Push');
+  assert.equal(T.weekSummary(D, '2026-12-21').gym, 1);
+  // Done under the old version, so the new one is not due again this week.
+  assert.deepEqual(T.landing(D, 'gym', '2026-12-23'), { pid: 4, date: '2026-12-25' });
+});
+
+test('own: a workout changed elsewhere since it was opened is saved beside it', () => {
+  const D = withOwn(PUSH), base = C.content(D.custom[100]);
+  D.custom[100].title = 'Other tab';
+  assert.deepEqual(C.saveWorkout(D, { ...PUSH, title: 'Mine' }, { id: 100, base }), { id: 101, status: 'separate' });
+  assert.deepEqual(Object.values(D.custom).map((w) => w.title), ['Other tab', 'Mine']);
+  C.deleteWorkout(D, 100);
+  assert.equal(C.saveWorkout(D, PUSH, { id: 100, base }).status, 'separate');
+});
+
+test('own: deleting gives its days back and can be undone', () => {
+  const D = withOwn(PUSH, HOME);
+  T.setDay(D, 0, 1); // Monday and Tuesday trade: 1, 0
+  T.setDay(D, 0, 100); T.setDay(D, 2, 101);
+  D.builds = { 100: { title: 'x' }, new: 1 };
+  const before = structuredClone(D);
+  const gone = C.deleteWorkout(D, 100);
+  assert.deepEqual([D.plan, D.custom[100], D.builds], [[1, 0, 101, 3, 4, 5, 6], undefined, { new: 1 }], 'the workout that is missing from the week comes back');
+  D.plan[4] = 101; // changed since
+  C.restoreWorkout(D, gone);
+  assert.deepEqual([D.plan, D.custom, D.builds], [[100, 0, 101, 3, 101, 5, 6], before.custom, before.builds]);
+
+  D.logs['2026-12-21_100'] = T.buildLog(D, '2026-12-21', 100);
+  const again = C.deleteWorkout(D, 100);
+  assert.equal(D.custom[100].archived, true, 'logged, so it is kept for history');
+  C.restoreWorkout(D, again);
+  assert.equal('archived' in D.custom[100], false);
+  assert.equal(C.deleteWorkout(D, 555), null);
+  assert.equal(C.deleteWorkout(D, 0), null);
+});
+
+test('own: a day takes any workout; only built-in ones already in the week trade places', () => {
+  const D = withOwn(PUSH);
+  assert.equal(T.setDay(D, 0, 100), true);
+  assert.equal(T.setDay(D, 6, '100'), true);
+  assert.deepEqual(D.plan, [100, 1, 2, 3, 4, 5, 100]);
+  T.setDay(D, 1, 0);
+  assert.deepEqual(D.plan, [100, 0, 2, 3, 4, 5, 100], 'not in the week, so it replaces');
+  T.setDay(D, 0, 5);
+  assert.deepEqual(D.plan, [5, 0, 2, 3, 4, 100, 100], 'in the week, so they trade');
+  D.custom[100].archived = true;
+  for (const bad of [[0, 100], [0, 999], [7, 1], [1.5, 1]]) assert.equal(T.setDay(D, ...bad), false);
+});
+
+test('own: a week pointing at nothing falls back day by day', () => {
+  const D = withOwn(PUSH);
+  D.plan = [100, 1, 555, 3, 4, 5, 6];
+  assert.deepEqual(T.planOf(D), [100, 1, 2, 3, 4, 5, 6]);
+  D.logs['2026-12-01_100'] = T.buildLog(D, '2026-12-01', 100);
+  const { id } = C.saveWorkout(D, { ...PUSH, title: 'New' }, { id: 100 });
+  D.plan = [100, 1, 2, 3, 4, 5, 6]; // another tab still had the old version
+  assert.equal(T.pidFor(D, '2026-12-21'), id);
+  D.custom[id].archived = true;
+  assert.equal(T.pidFor(D, '2026-12-21'), 0);
+  D.custom[100].replaces = id; // a loop cannot hang it
+  assert.deepEqual(T.planOf(D), [...DEFAULT_PLAN]);
+});
+
+test('own: a week with no gym or no home days still opens something', () => {
+  const D = withOwn(PUSH, HOME);
+  D.plan = Array(7).fill(101);
+  assert.deepEqual(T.landing(D, 'gym', '2026-12-21'), { pid: 0, date: '2026-12-21' });
+  Object.assign(D.logs, withLogs(train('2026-12-21', 0)).logs);
+  assert.deepEqual(T.openOn(D, 'gym', {}, new Date(2026, 11, 22, 9).getTime()), { pid: 1, date: '2026-12-22' });
+  assert.deepEqual(T.openOn(D, 'home', { pid: 100 }, new Date(2026, 11, 22, 9).getTime()), { pid: 101, date: '2026-12-22' });
+  D.plan = Array(7).fill(100);
+  assert.deepEqual(T.landing(D, 'home', '2026-12-21'), { pid: 2, date: '2026-12-21' });
+  assert.deepEqual(T.landing(D, 'gym', '2026-12-22'), { pid: 100, date: '2026-12-22' });
+});
+
+test('own: one under way at midnight stays on its day', () => {
+  const D = withOwn(PUSH);
+  D.logs['2026-12-24_100'] = T.buildLog(D, '2026-12-24', 100, new Date(2026, 11, 24, 23, 50).getTime());
+  assert.deepEqual(T.openOn(D, 'gym', {}, new Date(2026, 11, 25, 0, 10).getTime()), { pid: 100, date: '2026-12-24' });
+});
+
+test('own: history follows the name, and own exercises progress by the same rule', () => {
+  const D = withOwn(PUSH);
+  Object.assign(D.logs, withLogs(logOf('2026-12-14', 0, [ex(BENCH, Array(3).fill(row(40, 8)))])).logs);
+  const log = T.buildLog(D, '2026-12-21', 100);
+  assert.deepEqual(log.ex[0].rows[0], { k: '42.5', r: '6', ok: false });
+  assert.equal(T.progress(null, 100, D).total, 9);
+  for (const r of log.ex[1].rows) Object.assign(r, { k: '30', r: '12', ok: true });
+  D.logs['2026-12-21_100'] = log;
+  assert.deepEqual(T.buildLog(D, '2026-12-28', 100).ex[1].rows, Array(3).fill({ k: '32.5', r: '8', ok: false }));
+  assert.match(T.suggest(D, 'Sled push', { ...PUSH.exercises[1] }, '2026-12-28').text, /add 2\.5 kg/);
+  assert.equal(T.bests(D)['Sled push'].k, '30');
+  assert.deepEqual([infoFor(D, 'Sled push').weighted, infoFor(D, 'Unknown')], [true, null]);
+});
+
+test('own: swaps keep their usual choices and sensible targets', () => {
+  const D = withOwn({ ...PUSH, exercises: [{ ...C.libraryEntry(BENCH), min: 4, max: 6 }, { ...C.libraryEntry('Hanging knee raise') }, C.libraryEntry('Wall sit'), own('Sled push'), C.libraryEntry('Plank')] });
+  const options = (i) => T.swapOptions(100, i, null, D).map((o) => [o.name, o.min, o.max, o.time]);
+  assert.deepEqual(options(0), [[BENCH, 4, 6, false], ['Dumbbell bench press', 4, 6, false], ['Chest press machine', 4, 6, false]]);
+  assert.deepEqual(options(2).slice(1), [['Slow bodyweight squat', 12, 20, false], ['Jump squat', 12, 20, false]], 'reps, though a wall sit is timed');
+  assert.deepEqual(options(3).length, 1);
+  assert.deepEqual(options(4)[1], ['Hanging knee raise', 8, 12, false]);
+  const log = T.buildLog(D, '2026-12-21', 100);
+  assert.equal(T.swapExercise(D, log, 0, 'Dumbbell bench press'), true);
+  assert.equal(log.ex[0].max, 6);
+});
+
+test('own: checking says plainly what is wrong', () => {
+  const messages = (change) => { const w = structuredClone(PUSH); change(w); return C.problems(C.tidyWorkout(w)).map((p) => p.message); };
+  assert.deepEqual(messages(() => {}), []);
+  assert.deepEqual(messages((w) => { w.title = ' \u200b\n'; w.exercises = []; }), ['Give the workout a name.', 'Add at least one exercise.']);
+  assert.deepEqual(messages((w) => { w.title = 'x'.repeat(41); }), ['Use a name of up to 40 letters.']);
+  assert.deepEqual(messages((w) => { w.exercises[0].sets = 11; }), ['Barbell bench press needs 1 to 10 sets.']);
+  assert.deepEqual(messages((w) => { w.exercises[0].min = 9; }), ['Barbell bench press has its reps back to front.']);
+  assert.deepEqual(messages((w) => { w.exercises[0].sets = '4'; }), []);
+  const D = withOwn(PUSH);
+  assert.deepEqual([C.nameTaken(D, 'push DAY '), C.nameTaken(D, 'Push day', 100), C.nameTaken(D, 'Lower body A')], [true, false, true]);
+});
+
+test('own: the time estimate is worked out from the sets, reps and rests', () => {
+  assert.deepEqual(C.estimate({ kind: 'gym', exercises: [] }), { sets: 0, seconds: 0 });
+  // Two sets of 10 reps at 4 s, 60 s between; a minute to change over; then two 30 s sides.
+  const e = (over) => ({ name: 'x', sets: 2, min: 10, max: 10, time: false, rest: 60, ...over });
+  assert.deepEqual(C.estimate({ kind: 'gym', exercises: [e()] }), { sets: 2, seconds: 140 });
+  assert.deepEqual(C.estimate({ kind: 'gym', exercises: [e(), e({ name: 'y, each side', sets: 1, min: 30, max: 30, time: true })] }), { sets: 3, seconds: 320 });
+});
+
 /* Backups */
 
 const sample = () => {
@@ -381,7 +571,7 @@ test('backup round trip is lossless', () => {
   const out = readBackup(`\uFEFF${text}\n`);
   assert.deepEqual(out.data, D);
   assert.deepEqual(out.warnings, []);
-  assert.deepEqual(out.summary, { workouts: 1, sets: 2, checkins: 1, meals: 2, from: '2026-12-14', to: '2026-12-14' });
+  assert.deepEqual(out.summary, { workouts: 1, sets: 2, checkins: 1, meals: 2, own: 0, from: '2026-12-14', to: '2026-12-14' });
   assert.equal(fileName('2026-12-25'), 'setform-backup-2026-12-25.json');
   for (const other of [D, { rev: 4, dirty: false, data: D }]) assert.deepEqual(readBackup(JSON.stringify(other)).data, D);
 });
@@ -401,6 +591,52 @@ test('backup: old types are tidied and oddities kept with a warning', () => {
   assert.ok(out.data.logs['2026-12-15_12']);
   assert.equal(out.data.timer, null);
   assert.equal(out.warnings.length, 3);
+});
+
+test('backup: own workouts are included, checked and summarised', () => {
+  const D = sample();
+  C.saveWorkout(D, PUSH, { now: 5 });
+  D.logs['2026-12-15_100'] = T.buildLog(D, '2026-12-15', 100, 1);
+  D.logs['2026-12-15_100'].ex[0].rows[0].ok = true;
+  C.saveWorkout(D, { ...PUSH, title: '<img src=x onerror=alert(1)>' }, { id: 100, now: 6 });
+  T.setDay(D, 0, 101);
+  D.custom[101].later = [1];
+  D.builds = { new: { title: '', kind: 'gym', warmup: '', exercises: [] } };
+  D.timer = { v: 2, kind: 'rest', key: '2026-12-15_100', ex: 0, set: 0, name: BENCH, side: 1, sides: 1, halfway: false, total: 90, end: Date.now() + 60000 };
+  const out = readBackup(exportText(D));
+  assert.ok(out.ok, out.error);
+  assert.deepEqual([out.data, out.warnings], [D, []]);
+  assert.deepEqual([out.summary.own, out.summary.workouts], [1, 2]);
+  assert.deepEqual(readBackup(exportText({ ...D, custom: null, customLast: undefined, plan: [0, 1, 2, 3, 4, 5, 6] })).data.custom, undefined);
+});
+
+test('backup: a week using a missing workout falls back, with a note', () => {
+  const out = broken((D) => { D.plan = [0, 1, 300, 3, 4, 5, 6]; });
+  assert.deepEqual([out.ok, out.data.plan, out.warnings.length], [true, [0, 1, 2, 3, 4, 5, 6], 1]);
+  assert.match(out.warnings[0], /now Home core and cardio/);
+});
+
+test('backup: hostile or damaged own workouts are refused, and small slips tidied', () => {
+  const given = (change, id = 100) => broken((D) => { const w = { id: 100, ...structuredClone(PUSH), created: 1 }; D.custom = { [id]: change(w) ?? w }; });
+  const e = (over) => (w) => { Object.assign(w.exercises[0], over); };
+  const bad = [
+    given((w) => { w.exercises = Array(5000).fill(w.exercises[0]); }), given((w) => { w.exercises = {}; }), given((w) => { w.exercises = []; }), given((w) => { w.exercises[1] = null; }),
+    given((w) => { w.title = 'x'.repeat(1e5); }), given((w) => { w.title = { a: 1 }; }), given((w) => { w.kind = 'pool'; }), given((w) => { w.warmup = 'x'.repeat(301); }),
+    given(e({ sets: 1e9 })), given(e({ sets: -1 })), given(e({ sets: 2.5 })), given(e({ min: null })), given(e({ min: 'NaN' })), given(e({ max: 1e6 })), given(e({ rest: -5 })), given(e({ rest: 1e9 })), given(e({ time: 'yes' })),
+    given(e({ name: 'x'.repeat(61) })), given(e({ name: '' })), given(e({ name: 5 })),
+    given(() => 'text'), given(() => {}, 5), given(() => {}, 'abc'), given(() => {}, '1e3'),
+    broken((D) => { D.custom = []; }), broken((D) => { D.custom = Object.fromEntries(Array.from({ length: 5001 }, (_, i) => [100 + i, {}])); }),
+    broken((D) => { D.plan = [0, 1, 2, 3, 4, 5, 50]; }), broken((D) => { D.plan = [0, 1, 2, 3, 4, 5, '6']; }), broken((D) => { D.plan = [100, 0, 0, 3, 4, 5, 6]; }),
+    readBackup('{"setform":1,"data":{"logs":{},"custom":{"100":{"__proto__":{"x":1}}}}}'), readBackup('{"setform":1,"data":{"logs":{},"custom":{"__proto__":{"x":1}}}}'),
+  ];
+  bad.forEach((r, i) => { assert.equal(r.ok, false, String(i)); assert.ok(r.error.length > 15 && r.error.length < 200 && !/could not be read\. Nothing/.test(r.error), `${i} ${r.error}`); });
+  assert.equal({}.x, undefined);
+  const out = given((w) => { w.title = ' Push\u202e\n day '; w.id = 7; w.archived = 'no'; w.exercises[0].sets = '4'; w.exercises[0].weighted = 'yes'; w.exercises[1].weighted = 1; });
+  assert.ok(out.ok, out.error);
+  const w = out.data.custom[100];
+  assert.deepEqual([w.title, w.id, 'archived' in w, w.exercises[0].sets, 'weighted' in w.exercises[0], w.exercises[1].weighted], ['Push day', 100, false, 4, false, false]);
+  assert.equal('builds' in out.data, false);
+  assert.deepEqual(broken((D) => { D.builds = { new: { title: 1 }, x: 1 }; }).data.builds, {});
 });
 
 test('backup: only a running v2 timer survives', () => {

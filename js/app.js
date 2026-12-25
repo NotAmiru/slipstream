@@ -6,7 +6,7 @@ const TABS = [
   ['overview', 'Overview'], ['gym', 'Gym'], ['home', 'Home'], ['food', 'Food'], ['body', 'Body'], ['history', 'History']
 ];
 const VIEWS = {
-  overview: () => import('./views/overview.js'), plan: () => import('./views/plan.js'),
+  overview: () => import('./views/overview.js'), plan: () => import('./views/plan.js'), build: () => import('./views/builder.js'),
   gym: () => import('./views/workout.js'), home: () => import('./views/workout.js'),
   food: () => import('./views/food.js'), body: () => import('./views/body.js'), history: () => import('./views/history.js')
 };
@@ -83,7 +83,7 @@ function buildNav() {
 }
 async function render(navigated) {
   const mine = ++seq, { tab, params } = route(), y = scrollY;
-  const active = tab === 'plan' ? 'overview' : tab;
+  const active = tab === 'plan' || tab === 'build' ? 'overview' : tab;
   for (const a of nav.querySelectorAll('[data-tab]')) a.dataset.tab === active ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current');
   document.body.dataset.tab = tab;
   let view;
