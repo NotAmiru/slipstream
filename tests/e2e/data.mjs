@@ -1,9 +1,10 @@
 // Records must survive everything: reloads, full or blocked storage, two tabs, backups, updates and no network.
 //   node tests/e2e/data.mjs [port]
-//   SCREENS=1 also runs the journeys that click through the screens, which depend on their markup.
+//   ONLY='two tabs' runs the steps whose names contain that. PART=1 (records) and PART=2 (stage, check-ins,
+//   food, updates and offline) take about a minute each and can run side by side.
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { cp, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -23,11 +24,13 @@ const NOW = '2026-12-21T10:00:00'; // a Monday: Upper body A
 const TODAY = '2026-12-21', LOG = `${TODAY}_0`;
 let server = await startServer({ root: site, port: Number(process.argv[2] ?? 0) });
 const { url, port } = server;
-const browser = await launch();
+const browser = await launch({ args: ['--enable-unsafe-swiftshader'] }); // a software GPU where there is no real one
 const pages = [];
 const results = [];
 const only = process.env.ONLY;
+let part = 1;
 const step = async (name, fn) => {
+  if (process.env.PART && Number(process.env.PART) !== part) return;
   if (only && !name.includes(only)) return;
   const from = pages.length;
   try {
@@ -37,9 +40,6 @@ const step = async (name, fn) => {
   } catch (e) { results.push(false); console.error(`FAIL  ${name}\n      ${e.stack}`); }
   for (const p of pages.slice(from)) await p.close().catch(() => {});
 };
-
-/** A journey through the screens. */
-const screens = async (name, fn) => { if (process.env.SCREENS) await step(name, fn); };
 
 /* Helpers */
 
@@ -81,6 +81,10 @@ const press = (page, text, scope = 'button') => page.tap(scope, { text });
 const sees = (page, text, selector = 'body') => page.waitFor((s, t) => [...document.querySelectorAll(s)].some((e) => e.innerText.replace(/\s+/g, ' ').includes(t)), { args: [selector, text] });
 const value = (page, selector) => page.evaluate((s) => document.querySelector(s)?.value, selector);
 const box = (f) => `[data-f="${f}"]`;
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+/** Logs the set on show. The app ignores a second tap that comes too soon to be a new set. */
+const logSet = async (page) => { await sleep(500); await page.tap('[data-act="log"]'); };
+const isDone = (page, i, s) => page.waitFor((f) => document.querySelector(f)?.dataset.ok === 'true', { args: [box(`set-${i}-${s}`)] });
 /** Sets a date field the way a picker does. */
 const pickDate = (page, selector, date) => page.evaluate((s, d) => {
   const el = document.querySelector(s); el.value = d; el.dispatchEvent(new Event('input', { bubbles: true }));
@@ -138,17 +142,17 @@ try {
     assert.deepEqual(Object.keys(await all(page)), []);
   });
 
-  await screens('a set, a check-in draft, profile, plan, sound, bookmark and swap survive the tab being killed', async () => {
+  await step('a set, a check-in draft, profile, plan, sound, bookmark and swap survive the tab being killed', async () => {
     let page = await open('#/gym');
     const { context } = page;
     const kill = async (hash) => { await page.close(); page = await open(hash, { context }); };
     await page.type(box('k-0-0'), '62.5');
     await kill('#/gym');
     assert.equal(await value(page, box('k-0-0')), '62.5');
-    await page.tap(box('tick-0-0'));
+    await logSet(page);
     await kill('#/gym');
     assert.equal((await saved(page)).logs[LOG].ex[0].rows[0].ok, true);
-    assert.equal(await page.evaluate((s) => document.querySelector(s).getAttribute('aria-pressed'), box('tick-0-0')), 'true');
+    await isDone(page, 0, 0);
     await page.tap(box('add-0'));
     await kill('#/body');
     assert.equal((await saved(page)).logs[LOG].ex[0].rows.length, 4);
@@ -177,11 +181,11 @@ try {
 
   /* Storage trouble */
 
-  await screens('blocked storage: a clear warning, the app works, and a backup still downloads', async () => {
+  await step('blocked storage: a clear warning, the app works, and a backup still downloads', async () => {
     const page = await open('#/gym', { init: () => Object.defineProperty(window, 'localStorage', { get() { throw new DOMException('denied', 'SecurityError'); } }) });
     await sees(page, 'not letting Setform save', '.banner[role=alert]');
     await page.type(box('k-0-0'), '60');
-    await page.tap(box('tick-0-0'));
+    await logSet(page);
     await go(page, '#/plan');
     const { text } = await page.download(() => press(page, 'Download file'));
     assert.equal(JSON.parse(text).data.logs[LOG].ex[0].rows[0].k, '60');
@@ -191,15 +195,16 @@ try {
     await press(page, 'Restore the previous copy');
     await press(page, 'Replace records', 'dialog button');
     await go(page, '#/gym');
-    assert.equal(await value(page, box('k-0-0')), '60');
+    await isDone(page, 0, 0);
+    await sees(page, '60', box('set-0-0'));
   });
 
-  await screens('storage that fills mid-session: warns, keeps everything, saves once there is room', async () => {
+  await step('storage that fills mid-session: warns, keeps everything, saves once there is room', async () => {
     const page = await open('#/gym');
     await page.type(box('k-0-0'), '60');
     await fill(page);
     await page.type(box('r-0-0'), '777');
-    await page.tap(box('tick-0-0'));
+    await logSet(page);
     await sees(page, 'Storage on this device is full', '.banner[role=alert]');
     assert.notEqual((await saved(page)).logs[LOG].ex[0].rows[0].r, '777', 'really not saved');
     await go(page, '#/plan');
@@ -215,7 +220,7 @@ try {
     assert.deepEqual([row.k, row.r, row.ok], ['60', '777', true]);
   });
 
-  await screens('a corrupt record is kept word for word and the app still opens', async () => {
+  await step('a corrupt record is kept word for word and the app still opens', async () => {
     const raw = '{"schema":2,"rev":9,"data":{"logs":{"2026-12-1';
     const page = await open('#/overview', { storage: { 'setform.v2': raw } });
     await sees(page, 'could not be read', '.banner');
@@ -229,7 +234,7 @@ try {
     assert.deepEqual(await kept(), [raw]);
   });
 
-  await screens('setform.v1 on this origin moves across once and is left alone', async () => {
+  await step('setform.v1 on this origin moves across once and is left alone', async () => {
     const D = rich();
     D.logs['2026-12-14_0'].ex[0].rows[0] = { k: 60, r: 8, ok: true };
     D.timer = { key: '2026-12-14_0', end: 1797000000000, total: 90 };
@@ -249,34 +254,35 @@ try {
 
   /* Two tabs */
 
-  await screens('two tabs, no storage events: neither loses the other’s edits', async () => {
+  await step('two tabs, no storage events: neither loses the other’s edits', async () => {
     const a = await open('#/gym', { data: emptyData() });
     const b = await open('#/body', { context: a.context, init: deaf });
     await a.type(box('k-0-0'), '60');
-    await a.tap(box('tick-0-0'));
+    await logSet(a);
     await b.type('.body-add input[name=k]', '80');
     await a.type(box('k-0-1'), '65');
     await press(b, 'Save check-in');
-    await a.tap(box('tick-0-1'));
+    await logSet(a);
     const D = await saved(b);
     assert.equal(D.body[TODAY].k, '80');
     assert.deepEqual(D.logs[LOG].ex[0].rows.slice(0, 2).map((r) => [r.k, r.ok]), [['60', true], ['65', true]]);
   });
 
-  await screens('two tabs in the same workout: each shows and keeps the other’s sets', async () => {
+  await step('two tabs in the same workout: each shows and keeps the other’s sets', async () => {
     const a = await open('#/gym', { data: emptyData() });
     const b = await open('#/gym', { context: a.context, init: deaf });
     await a.type(box('k-0-0'), '60');
-    await a.tap(box('tick-0-0'));
+    await logSet(a);
+    await b.tap(box('set-0-2'));
     await b.type(box('k-0-2'), '70');
-    await b.waitFor((s) => document.querySelector(s)?.getAttribute('aria-pressed') === 'true', { args: [box('tick-0-0')] });
+    await isDone(b, 0, 0);
     assert.equal(await value(b, box('k-0-2')), '70');
-    await a.waitFor((s) => document.querySelector(s)?.value === '70', { args: [box('k-0-2')] });
+    await sees(a, '70', box('set-0-2'));
     const { rows } = (await saved(a)).logs[LOG].ex[0];
     assert.deepEqual([rows[0].k, rows[0].ok, rows[2].k], ['60', true, '70']);
   });
 
-  await screens('an edit made over a screen that another tab has refreshed still shows', async () => {
+  await step('an edit made over a screen that another tab has refreshed still shows', async () => {
     const D = emptyData();
     D.body = { '2026-12-18': { k: '81', fat: '' } };
     const a = await open('#/body', { data: D });
@@ -290,7 +296,7 @@ try {
     await sees(b, '80', `[data-date="${TODAY}"]`);
   });
 
-  await screens('undo in a stale tab puts back what was really there', async () => {
+  await step('undo in a stale tab puts back what was really there', async () => {
     const D = emptyData();
     D.body = { '2026-12-18': { k: '81', fat: '' } };
     const a = await open('#/body', { data: D });
@@ -306,7 +312,7 @@ try {
 
   /* Backups */
 
-  await screens('round trip is lossless by file and by copied text', async () => {
+  await step('round trip is lossless by file and by copied text', async () => {
     const D = rich();
     const page = await open('#/plan', { data: D });
     await browser.cdp.send('Browser.grantPermissions', { permissions: ['clipboardReadWrite', 'clipboardSanitizedWrite'], browserContextId: page.context });
@@ -333,14 +339,14 @@ try {
     }
   });
 
-  await screens('copying falls back to selectable text when the clipboard is blocked', async () => {
+  await step('copying falls back to selectable text when the clipboard is blocked', async () => {
     const page = await open('#/plan', { data: rich(), init: () => { Object.defineProperty(navigator, 'clipboard', { value: { writeText: () => Promise.reject(new Error('no')) } }); } });
     await press(page, 'Copy as text');
     await page.waitFor('dialog textarea');
     assert.deepEqual(JSON.parse(await value(page, 'dialog textarea')).data, rich());
   });
 
-  await screens('an old v1 backup with loose types and an old timer', async () => {
+  await step('an old v1 backup with loose types and an old timer', async () => {
     const D = rich();
     delete D.mealSwaps; delete D.future;
     D.mealSwaps = { 6: '1' };
@@ -361,7 +367,7 @@ try {
     await page.waitFor(box('swap-0'));
   });
 
-  await screens('invalid backups are refused with a reason and change nothing', async () => {
+  await step('invalid backups are refused with a reason and change nothing', async () => {
     const page = await open('#/plan', { data: rich() });
     const before = await all(page);
     const change = (fn) => { const D = rich(); fn(D); return wrap(D); };
@@ -389,7 +395,7 @@ try {
     assert.equal(await page.evaluate(() => ({}).polluted ?? null), null);
   });
 
-  await screens('markup in a backup is only ever text', async () => {
+  await step('markup in a backup is only ever text', async () => {
     const evil = '<img src=x onerror="window.pwned=1"><b id=inj>"\'&';
     const D = rich();
     for (const log of Object.values(D.logs)) for (const e of log.ex.slice(0, 2)) e.n = evil;
@@ -412,7 +418,7 @@ try {
     }
   });
 
-  await screens('cancelling a preview changes nothing; replacing can be undone and undone again', async () => {
+  await step('cancelling a preview changes nothing; replacing can be undone and undone again', async () => {
     const mine = emptyData();
     mine.logs[LOG] = buildLog(mine, TODAY, 0, 5);
     mine.logs[LOG].ex[0].rows[0] = { k: '60', r: '8', ok: true };
@@ -435,12 +441,13 @@ try {
     assert.deepEqual(await saved(page), rich());
   });
 
-  await screens('importing while a timer runs stops the timer and ticks nothing', async () => {
+  await step('importing while a timer runs stops the timer and ticks nothing', async () => {
     const page = await open('#/gym');
     await page.type(box('k-0-0'), '60');
-    await page.tap(box('tick-0-0'));
-    await page.waitFor('#dock .t-time');
+    await logSet(page);
+    await page.waitFor('.wk-timer .t-time');
     await go(page, '#/plan');
+    await page.waitFor('#dock .t-time');
     await pasteBackup(page, wrap(rich()));
     await press(page, 'Replace records', 'dialog button');
     await page.waitFor(() => document.getElementById('dock').hidden);
@@ -455,9 +462,129 @@ try {
     assert.equal(D.logs[LOG].ex.flatMap((e) => e.rows).filter((r) => r.ok).length, 1);
   });
 
+  await step('deleting a workout stops its timer, and undo brings the sets back without it', async () => {
+    const page = await open('#/gym');
+    await page.type(box('k-0-0'), '60');
+    await logSet(page);
+    await go(page, '#/history');
+    await page.waitFor('#dock .t-time');
+    await page.tap('details summary');
+    await press(page, 'Delete workout');
+    await press(page, 'Delete', 'dialog button.danger');
+    await page.waitFor(() => document.getElementById('dock').hidden);
+    assert.deepEqual(await saved(page).then((D) => [D.logs, D.timer]), [{}, null]);
+    await press(page, 'Undo', '.toast button');
+    await sees(page, 'Workout restored', '.toast');
+    const D = await saved(page);
+    assert.deepEqual([D.logs[LOG].ex[0].rows[0].ok, D.timer], [true, null]);
+  });
+
+  await step('undoing a week change in a stale tab puts back the week that was really there', async () => {
+    const a = await open('#/plan', { data: emptyData() });
+    const b = await open('#/plan', { context: a.context, init: deaf });
+    await a.evaluate(() => { const s = document.querySelectorAll('.pw select')[2]; s.value = '5'; s.dispatchEvent(new Event('change')); });
+    await b.evaluate(() => { const s = document.querySelector('.pw select'); s.value = '1'; s.dispatchEvent(new Event('change')); });
+    assert.deepEqual((await saved(b)).plan, [1, 0, 5, 3, 4, 2, 6]);
+    await press(b, 'Undo', '.toast button');
+    assert.deepEqual((await saved(b)).plan, [0, 1, 5, 3, 4, 2, 6]);
+  });
+
+  part = 2;
+
+  /* The stage is decoration: it may fail, and must never get in the way */
+
+  /** Counts what the GPU is asked to do. */
+  const watchGpu = () => {
+    window.gpu = { contexts: 0, draws: 0, broken: false };
+    const real = HTMLCanvasElement.prototype.getContext;
+    HTMLCanvasElement.prototype.getContext = function getContext(type, ...rest) {
+      const gl = real.call(this, type, ...rest);
+      if (type !== 'webgl2' || !gl || gl.watched) return gl;
+      gl.watched = true; gpu.contexts += 1;
+      for (const name of ['drawElements', 'drawArrays', 'drawElementsInstanced', 'drawArraysInstanced']) {
+        const draw = gl[name];
+        gl[name] = (...a) => { gpu.draws += 1; if (gpu.broken) throw new Error('graphics gone'); return draw.apply(gl, a); };
+      }
+      return gl;
+    };
+  };
+  const stageShown = (page) => page.evaluate(() => !document.getElementById('stage').hidden);
+  const drawsIn = async (page, ms) => { const n = await page.evaluate(() => gpu.draws); await sleep(ms); return await page.evaluate(() => gpu.draws) - n; };
+
+  await step('stage: one canvas for the whole visit, hidden and still where it is not used', async () => {
+    const page = await open('#/overview', { data: rich(), init: watchGpu, reducedMotion: false });
+    await page.waitFor(() => gpu.draws > 0, { timeout: 20000 });
+    for (const [tab, used] of [['food', false], ['gym', true], ['body', false], ['history', true], ['plan', false], ['home', true]]) {
+      await go(page, `#/${tab}`);
+      assert.equal(await stageShown(page), used, tab);
+      if (!used) { await sleep(100); assert.equal(await drawsIn(page, 300), 0, `${tab} draws nothing`); }
+    }
+    const tabs = ['overview', 'gym', 'food', 'history', 'home', 'body'];
+    const hop = (last) => page.evaluate(async (list, end) => {
+      for (let i = 0; i < 40; i += 1) { location.hash = `#/${list[i % list.length]}`; if (i % 3 === 0) await new Promise((r) => { setTimeout(r, i % 7); }); }
+      location.hash = end;
+    }, tabs, last);
+    await hop('#/food');
+    await page.waitFor('.view-food');
+    await sleep(200);
+    assert.deepEqual([await stageShown(page), await drawsIn(page, 400), await page.evaluate(() => document.querySelectorAll('.view').length)], [false, 0, 1]);
+    const still = await page.evaluate(() => gpu.draws);
+    await page.evaluate(() => { location.hash = '#/gym'; });
+    await page.waitFor('.view-gym');
+    await page.waitFor((n) => gpu.draws > n, { args: [still] });
+    assert.equal(Object.keys((await saved(page)).logs).length, 2, 'looking around saved nothing');
+    assert.deepEqual(await page.evaluate(() => [gpu.contexts, document.querySelectorAll('canvas').length, document.getElementById('stage').hidden]), [1, 1, false]);
+    await page.evaluate(() => { Object.defineProperty(document, 'hidden', { value: true, configurable: true }); document.dispatchEvent(new Event('visibilitychange')); });
+    await sleep(100);
+    const resting = await page.evaluate(() => gpu.draws);
+    await put(page, ['sound'], true);
+    await page.type(box('k-0-0'), '100');
+    await sleep(400);
+    assert.equal(await page.evaluate(() => gpu.draws), resting, 'nothing while the app is in the background');
+    await page.evaluate(() => { delete document.hidden; document.dispatchEvent(new Event('visibilitychange')); });
+    await page.waitFor((n) => gpu.draws > n, { args: [resting] });
+      });
+
+  const logsFine = async (page) => {
+    await page.type(box('k-0-0'), '60');
+    await logSet(page);
+    await isDone(page, 0, 0);
+    assert.equal((await saved(page)).logs[LOG].ex[0].rows[0].k, '60');
+    for (const tab of ['overview', 'history', 'home', 'food', 'gym']) await go(page, `#/${tab}`);
+    assert.equal(await page.evaluate(() => document.body.innerText.includes('did not open')), false);
+  };
+
+  await step('stage: without WebGL there is flat artwork and logging works', async () => {
+    const page = await open('#/gym', { init: () => { HTMLCanvasElement.prototype.getContext = () => null; } });
+    await page.waitFor('#stage .stage-art svg');
+    await logsFine(page);
+    await page.waitFor('#stage .stage-art[data-art="gym"]');
+  });
+
+  await step('stage: graphics that fail part way through do not take the screen with them', async () => {
+    const page = await open('#/gym', { init: watchGpu });
+    page.allow = /graphics gone/;
+    await page.waitFor(() => gpu.draws > 0, { timeout: 20000 });
+    await page.evaluate(() => { gpu.broken = true; });
+    await logsFine(page);
+    await page.waitFor('#stage .stage-art svg');
+  });
+
+  await step('stage: when its files cannot be loaded, logging still works', async () => {
+    const page = await browser.newPage({ width: 402, height: 874, touch: true, reducedMotion: true });
+    pages.push(page);
+    page.allow = /ERR_|Failed to|did not|imported module/;
+    await page.setClock(NOW);
+    await page.send('Network.setBlockedURLs', { urls: ['*/js/stage/*'] });
+    await page.goto(`${url}#/gym`);
+    await page.waitFor(box('k-0-0'));
+    await logsFine(page);
+    await page.waitFor('#stage .stage-art svg');
+  });
+
   /* Check-ins */
 
-  await screens('check-ins: validation, add, clash, edit, move, delete and undo', async () => {
+  await step('check-ins: validation, add, clash, edit, move, delete and undo', async () => {
     const page = await open('#/body');
     const k = '.body-add input[name=k]', fat = '.body-add input[name=fat]', date = '.body-add input[name=date]';
     await press(page, 'Save check-in');
@@ -518,7 +645,7 @@ try {
 
   /* Food */
 
-  await screens('food: filters, sorting and Saved follow swaps, and bookmarks keep the original ID', async () => {
+  await step('food: filters, sorting and Saved follow swaps, and bookmarks keep the original ID', async () => {
     const page = await open('#/food');
     const list = () => page.evaluate(() => [...document.querySelectorAll('.meal')].map((m) => [Number(m.dataset.id), Number(m.querySelector('.fig-kcal dd').textContent)]));
     assert.equal((await list()).length, 15);
@@ -550,7 +677,7 @@ try {
     assert.equal(await page.evaluate(() => document.querySelector('.view-food').hasAttribute('data-open')), false);
   });
 
-  await screens('food on a wide screen: a deep link shows its meal although filters hid it', async () => {
+  await step('food on a wide screen: a deep link shows its meal although filters hid it', async () => {
     const page = await open('#/food', { width: 1280, height: 900, touch: false });
     await choose(page, 'select[aria-label="Meal type"]', 'Breakfast');
     await go(page, '#/overview');
@@ -613,9 +740,10 @@ try {
     const b = await open('#/overview', { context: a.context, init: deaf });
     await put(a, ['logs', '2026-12-14_0', 'ex', 1, 'rows', 0], { k: '55', r: '10', ok: true });
     await put(b, ['logs', '2026-12-14_0', 'ex', 1, 'rows', 1], { k: '56', r: '9', ok: true });
+    // The tabs are separate processes, so the first hears of it a moment later.
+    await a.waitFor(async () => (await import('/setform/js/store.js')).store.data.logs['2026-12-14_0'].ex[1].rows[1].k === '56');
     const { rows } = (await saved(a)).logs['2026-12-14_0'].ex[1];
     assert.deepEqual(rows.slice(0, 2).map((r) => r.k), ['55', '56']);
-    await a.waitFor(async () => (await import('/setform/js/store.js')).store.data.logs['2026-12-14_0'].ex[1].rows[1].k === '56');
   });
 
   await step('store: export, check, replace and restore lose nothing in the browser', async () => {
@@ -640,6 +768,87 @@ try {
       document.body.append(a); a.click(); a.remove();
     }));
     assert.deepEqual(file, { name: 'test.json', text: '{"a":1}' });
+  });
+
+  /* The update that people who already use the app will get */
+
+  await step('the version published before this one updates with its records, then opens offline with its 3D and type', async () => {
+    const PUBLISHED = 'd8e9fb7';
+    const git = (...args) => execFileSync('git', ['-C', project, ...args], { stdio: ['ignore', 'pipe', 'ignore'], maxBuffer: 1 << 28 });
+    let files;
+    try { files = git('ls-tree', '-r', '--name-only', PUBLISHED).toString().trim().split('\n'); } catch { console.log('      skipped: that version is not in this copy of the repository'); return; }
+    const root = path.join(temp, 'published');
+    for (const f of files) {
+      await mkdir(path.dirname(path.join(root, f)), { recursive: true });
+      await writeFile(path.join(root, f), git('show', `${PUBLISHED}:${f}`));
+    }
+    const old = await startServer({ root });
+    const here = (hash) => old.url + hash;
+    let stopped = false;
+    try {
+      let p = await browser.newPage({ width: 402, height: 874, touch: true, reducedMotion: true });
+      pages.push(p);
+      await p.setClock(NOW);
+      await p.goto(here('manifest.webmanifest'));
+      await p.evaluate((D) => localStorage.setItem('setform.v2', JSON.stringify({ schema: 2, rev: 7, savedAt: 'x', data: D })), rich());
+      await p.goto(here('#/gym/0'));
+      await p.evaluate(() => navigator.serviceWorker.ready);
+      await p.waitFor(() => navigator.serviceWorker.controller);
+      await p.type(box('k-0-0'), '61');
+      await p.tap(box('tick-0-0')); // the old markup
+      await p.waitFor('#dock .t-time');
+      const [before] = await p.evaluate(async () => [await window.caches.keys()]);
+
+      await cp(site, root, { recursive: true });
+      await p.evaluate(async () => { await (await navigator.serviceWorker.getRegistration()).update(); });
+      await sees(p, 'A new version is ready', '#banners');
+      await sleep(500);
+      assert.equal(await p.evaluate(() => !!document.getElementById('stage')), false, 'still the old version, mid-workout');
+      await p.type(box('k-0-1'), '62');
+      const D = await saved(p);
+      let loads = 0;
+      const off = p.on('Page.loadEventFired', () => { loads += 1; });
+      await press(p, 'Update', '#banners button');
+      await p.waitFor('#stage canvas', { timeout: 20000 });
+      await sleep(5500);
+      off();
+      assert.equal(loads, 1);
+      assert.deepEqual(await saved(p), D);
+      assert.equal(await value(p, box('k-0-1')), '62', 'on the next set, as it was left');
+      await p.waitFor('.wk-timer .t-time');
+      const listed = [...(await readFile(path.join(root, 'sw.js'), 'utf8')).match(/const FILES = \[([\s\S]*?)\];/)[1].matchAll(/'([^']+)'/g)].map((m) => m[1]);
+      const cached = await p.evaluate(async () => {
+        const names = await window.caches.keys(), cache = await window.caches.open(names[0]);
+        return { names, files: (await cache.keys()).map((r) => new URL(r.url).pathname.replace('/setform/', '')) };
+      });
+      assert.equal(cached.names.length, 1);
+      assert.notDeepEqual(cached.names, before);
+      assert.deepEqual(cached.files.sort(), listed.sort());
+      assert.ok(cached.files.some((f) => f.startsWith('js/stage/')) && cached.files.some((f) => f.endsWith('.woff2')));
+
+      // The first launch afterwards, with nothing to fall back on.
+      const { context } = p;
+      await p.close();
+      await old.close(); stopped = true;
+      p = await browser.newPage({ width: 402, height: 874, touch: true, reducedMotion: true, context });
+      pages.push(p);
+      await p.setClock(NOW);
+      await p.addInitScript(watchGpu);
+      await p.goto(here('#/overview'));
+      await p.setOffline(true);
+      await p.waitFor(() => window.gpu?.draws > 0, { timeout: 20000 });
+      const fonts = await p.evaluate(async () => { await document.fonts.ready; return [...document.fonts].map((f) => [f.family, f.style, f.status]); });
+      assert.ok(fonts.length >= 2 && fonts.some(([, , status]) => status === 'loaded') && !fonts.some(([, , status]) => status === 'error'), JSON.stringify(fonts));
+      for (const tab of ['gym/0', 'home', 'food/41', 'body', 'history', 'plan']) {
+        await p.goto(here(`#/${tab}`));
+        await p.waitFor(`.view-${tab.split('/')[0]} h1`);
+      }
+      await p.goto(here('#/gym/0'));
+      await p.waitFor(box('k-0-1'));
+      await logSet(p);
+      await isDone(p, 0, 1);
+      assert.deepEqual((await saved(p)).logs['2026-12-14_0'], rich().logs['2026-12-14_0']);
+    } finally { if (!stopped) await old.close(); }
   });
 
   /* Offline and updates. These run last because they stop the server and change the copied site. */

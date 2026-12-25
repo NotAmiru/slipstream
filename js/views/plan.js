@@ -51,9 +51,9 @@ function weekEditor({ store, today }) {
   });
   const flash = (...ids) => ids.forEach(i => { const { el } = rows[i]; el.classList.remove('pw-moved'); void el.offsetWidth; el.classList.add('pw-moved'); });
   function change(day, pid) {
-    const before = [...store.data.plan], from = before.indexOf(pid);
-    if (from === day) return;
-    const saved = store.update(D => { setDay(D, day, pid); });
+    let before, from;
+    const saved = store.update(D => { before = [...D.plan]; from = before.indexOf(pid); setDay(D, day, pid); });
+    if (from === day) return sync();
     sync(); flash(day, from);
     if (!saved) return toast(store.status.message, { kind: 'error', ms: 10000 });
     toast(`${names[day]} is now ${WORKOUTS[pid].title}. ${names[from]} is ${WORKOUTS[before[day]].title}.`, {

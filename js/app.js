@@ -43,13 +43,20 @@ function layoutStage() {
 function showStage(model, params = {}, { kind, size = 'hero', immediate } = {}) {
   stageNow = { model, params, kind, size };
   layoutStage();
-  if (stage3d) { stage3d.resize(); stage3d.resume(); stage3d.show(model, params, { immediate }); } else if (stageFailed) flatStage();
+  // Any of these calls can discover that the graphics have failed, and none of them may stop a view.
+  try {
+    stage3d?.resize(); stage3d?.resume(); stage3d?.show(model, params, { immediate });
+  } catch (e) { console.error(e); flatStage(); }
+  if (stageFailed) flatStage();
 }
 async function flatStage() {
   stageFailed = true; stage3d = null;
-  const { art } = await import('./art.js');
+  const kind = stageNow?.kind === 'home' ? 'home' : 'gym';
+  if (stageEl.firstChild?.dataset?.art === kind) return;
+  let art;
+  try { ({ art } = await import('./art.js')); } catch (e) { console.error(e); stageEl.replaceChildren(); return; }
   const t = document.createElement('template');
-  t.innerHTML = `<div class="stage-art">${art(stageNow?.kind === 'home' ? 'home' : 'gym')}</div>`;
+  t.innerHTML = `<div class="stage-art" data-art="${kind}">${art(kind)}</div>`;
   stageEl.replaceChildren(t.content);
 }
 async function startStage() {
@@ -93,6 +100,7 @@ async function render(navigated) {
   } catch (err) {
     console.error(err);
     if (mine !== seq) return;
+    ctx.stage.hide();
     clear(main, h('div', { class: 'view' }, h('h1', { tabindex: '-1' }, 'This screen did not open'),
       h('p', null, 'Your records are still saved on this device. Try again, or open another tab.'),
       btn('Try again', { kind: 'primary', onclick: () => location.reload() })));

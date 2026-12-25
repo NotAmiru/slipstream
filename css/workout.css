@@ -7,7 +7,7 @@ body[data-wk="done"] { --wk-hud: clamp(150px, 30svh, 400px); }
 
 @media (max-width: 999px) {
   body[data-wk] .page { padding-bottom: calc(var(--nav-h) + var(--dock-h) + var(--toast-h) + var(--sab) + 10px); }
-  body[data-wk].has-stage .stage { top: var(--wk-y, calc(var(--sat) + 66px)); height: var(--wk-hud); }
+  body[data-wk].has-stage .stage { margin-top: 0; top: var(--wk-y, calc(var(--sat) + 66px)); height: var(--wk-hud); }
   /* A note above the equipment takes its own strip */
   body[data-wk].has-stage:has(.wk-note:not([hidden])) .stage { top: calc(var(--wk-y, calc(var(--sat) + 66px)) + 46px); height: calc(var(--wk-hud) - 46px); }
 }
@@ -39,6 +39,7 @@ body[data-wk="done"] { --wk-hud: clamp(150px, 30svh, 400px); }
 .wk-timer .tdock:is([data-mode="over"], [data-mode="side"]) { display: flex; width: max-content; margin: 0 auto; gap: 8px; padding: 0 0 0 16px; border-radius: 24px; background: var(--kind); color: var(--on-kind); }
 .wk-timer .tdock:is([data-mode="over"], [data-mode="side"]) .t-info { align-self: center; } .wk-timer .tdock:is([data-mode="over"], [data-mode="side"]) .t-btn { width: 46px; height: 46px; background: none; color: inherit; }
 .wk-hud:has(.wk-timer:not([hidden])) .wk-plates { visibility: hidden; }
+.wk-timer .tdock:is([data-mode="over"], [data-mode="side"]) .t-info span { opacity: 1; }
 .wk-hud:has(.tdock:is([data-mode="over"], [data-mode="side"])) .wk-timer { align-self: start; }
 .wk-hud:has(.tdock:is([data-mode="over"], [data-mode="side"])) .wk-plates { visibility: visible; }
 /* Without 3D the drained bar stands in for the ring */
@@ -84,12 +85,12 @@ body[data-wk] .stage .stage-art { inset: 6% 20%; }
 .wk-act:has([data-act="start"]) { grid-template-columns: minmax(0, 1fr); gap: 6px; } .wk-act:has([data-act="start"]) .wk-second { min-height: 48px; }
 
 .wk-sets { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: 6px; }
-.wk-sets ol { display: flex; gap: 2px; overflow-x: auto; scrollbar-width: none; overscroll-behavior-x: contain; padding: 3px 5px; margin-left: -5px; }
-.wk-sets li { flex: 1 0 66px; max-width: 130px; }
-.wk-chip { position: relative; isolation: isolate; display: grid; place-content: center; justify-items: center; gap: 3px; width: 100%; height: 50px; padding: 0 6px; border: 0; background: none; }
+.wk-sets ol { display: flex; gap: 2px; overflow-x: auto; scrollbar-width: none; overscroll-behavior-x: contain; scroll-padding-inline: 10px; padding: 3px 5px; margin-left: -5px; }
+.wk-sets li { flex: 1 0 auto; min-width: 58px; max-width: 130px; }
+.wk-chip { position: relative; isolation: isolate; display: grid; place-content: center; justify-items: center; gap: 3px; width: 100%; height: 50px; padding: 0 8px; border: 0; background: none; }
 .wk-chip::before { content: ""; position: absolute; z-index: -1; inset: 1px 4px; border-radius: 6px; transform: skewX(-10deg); background: var(--sunk); }
 .wk-chip small { display: flex; align-items: center; gap: 2px; font-size: 12.5px; line-height: 14px; font-weight: 650; white-space: nowrap; }
-.wk-chip b { font-size: 16px; font-stretch: 70%; white-space: nowrap; } .wk-chip b i { margin: 0 3px; font: 600 14px/1 var(--body); }
+.wk-chip b { font-size: 16px; font-stretch: 62%; white-space: nowrap; } .wk-chip b i { margin: 0 2px; font: 600 14px/1 var(--body); }
 .wk-chip[data-ok="true"] { color: var(--on-kind); } .wk-chip[data-ok="true"]::before { background: var(--kind); }
 .wk-chip[aria-current]::before { box-shadow: 0 0 0 2px var(--bg), 0 0 0 4px var(--ink); }
 .wk-chip.pop::before { animation: land .32s var(--ease); }
@@ -121,8 +122,8 @@ body[data-wk] .stage .stage-art { inset: 6% 20%; }
 .wk-how { display: grid; gap: 12px; font-size: 17px; }
 
 /* Finished */
-.wk-done { display: grid; gap: 20px; padding-top: 12px; }
-.wk-done h2 { font-size: clamp(38px, 11.5vw, 64px); line-height: .9; }
+.wk-done { display: grid; grid-template-columns: minmax(0, 1fr); gap: 20px; padding-top: 12px; }
+.wk-focus:has(.wk-done) { container-type: inline-size; } .wk-done h2 { font-size: clamp(30px, 12.5cqi, 64px); line-height: .9; }
 .wk-done dl { display: flex; flex-wrap: wrap; gap: 12px 30px; } .wk-done dl div { display: flex; flex-direction: column-reverse; gap: 4px; } .wk-done dt { font-size: 15px; color: var(--ink-2); } .wk-done dd { font-size: 40px; }
 .wk-bests { padding-top: 14px; border-top: 2px solid var(--ink); } .wk-bests li { display: flex; justify-content: space-between; gap: 14px; padding: 7px 0; } .wk-bests h3 { margin-bottom: 4px; } .wk-bests b { white-space: nowrap; font-variant-numeric: tabular-nums; }
 
@@ -150,12 +151,12 @@ body[data-wk] .stage .stage-art { inset: 6% 20%; }
 /* Landscape phones: equipment on the left, the set on the right */
 @media (max-width: 999px) and (max-height: 500px) and (min-width: 560px) {
   body[data-wk] { --wk-gap: 6px; --wk-hud: calc(100svh - var(--sat) - var(--sab) - var(--nav-h) - 132px); --wk-left: 42%; }
-  .view:is(.view-gym, .view-home) { grid-template: "top focus" auto "hud focus" auto "steps focus" 1fr / minmax(0, 42fr) minmax(0, 58fr); column-gap: 24px; }
-  .wk-top { grid-area: top; } .wk-hud { grid-area: hud; margin: 0; } .wk-steps { grid-area: steps; } .wk-focus { grid-area: focus; }
-  body[data-wk].has-stage .stage { left: 0; right: auto; width: calc(var(--sal) + var(--pad) + (100% - var(--sal) - var(--sar) - 2 * var(--pad) - 24px) * .42 + 10px); }
+  .view:is(.view-gym, .view-home) { grid-template: "top focus" auto "hud focus" auto "steps focus" 1fr / minmax(0, 46fr) minmax(0, 54fr); column-gap: 24px; }
+  .wk-top { grid-area: top; } .wk-top h1 { font-size: clamp(16px, 2vw, 21px); } .wk-day { padding-inline: 10px; } .wk-hud { grid-area: hud; margin: 0; } .wk-steps { grid-area: steps; } .wk-focus { grid-area: focus; }
+  body[data-wk].has-stage .stage { left: var(--sal); right: auto; width: calc((100% - var(--sal) - var(--sar) - 2 * var(--pad) - 24px) * .46 + 2 * var(--pad)); } /* centred on its column */
   .wk-name { min-height: 44px; } .wk-name h2 { font-size: 23px; } .wk-stepper { height: 58px; } .wk-stepper .wk-nudge { width: 56px; height: 52px; border-radius: 26px; }
   .wk-stepper label input.num:not([type=checkbox]):not([type=radio]) { font-size: 34px; height: 38px; min-height: 38px; } .wk-last { display: none; }
-  .wk-act .huge, .wk-act .wk-second { min-height: 54px; } .wk-timer .t-btn { width: 54px; height: 54px; } .wk-timer .tdock { grid-template-columns: 54px minmax(0, 1fr) 54px; }
+  .wk-act .huge { font-size: clamp(16px, 2.6vw, 21px); } .wk-act .huge, .wk-act .wk-second { min-height: 54px; } .wk-timer .t-btn { width: 54px; height: 54px; } .wk-timer .tdock { grid-template-columns: 54px minmax(0, 1fr) 54px; }
 }
 /* Desktop: equipment at full height, the set and the whole workout side by side */
 @media (min-width: 1000px) {
@@ -165,16 +166,21 @@ body[data-wk] .stage .stage-art { inset: 6% 20%; }
   .wk-steps { display: none; }
   .wk-hud { position: fixed; z-index: 1; top: 0; bottom: 0; left: calc(var(--sal) + var(--rail)); width: var(--stage-w); height: auto; margin: 0; padding: 40px 28px; }
   .wk-plates { font-size: 17px; } .wk-note { justify-self: center; font-size: 15px; } .wk-note:not(.past) { background: var(--sunk); }
-  .wk-timer .t-time { font-size: 76px; font-stretch: 95%; font-style: italic; } .wk-timer .t-info b { font-size: 18px; line-height: 1.3; } .wk-timer .t-info span:not(.sr) { display: block; font-size: 16px; }
+  .wk-timer .t-time { font-size: min(76px, var(--stage-w) * .155); font-stretch: 95%; font-style: italic; } .wk-timer .t-info b { font-size: 18px; line-height: 1.3; } .wk-timer .t-info span:not(.sr) { display: block; font-size: 16px; }
   .wk-timer .tdock { grid-template: "time time" auto "info info" auto "add end" auto "bar bar" auto / auto auto; justify-content: center; gap: 10px 12px; } .wk-timer .t-btn { width: 68px; height: 68px; font-size: 16px; }
   .wk-top h1 { font-size: 27px; } .wk-top h1 small { display: block; margin-top: 8px; font-size: 16px; }
   .wk-name h2 { font-size: 34px; }
   .wk-side { display: grid; gap: 14px; align-content: start; }
 }
+@media (min-width: 1240px) and (max-width: 1439px) { .wk-chip { padding: 0 5px; } .wk-chip b { font-size: 15px; font-stretch: 55%; } }
 @media (min-width: 1240px) {
   .view:is(.view-gym, .view-home) { grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); column-gap: 40px; } .wk-top, .wk-hud { grid-column: 1 / -1; }
   .wk-side { padding-top: 4px; } .wk-switch { grid-auto-flow: row; grid-template-columns: 1fr 1fr; border-radius: 26px; } .wk-switch a { min-height: 46px; }
 }
-@media (max-width: 349px) { :root { --pad: 14px; } }
+@media (max-width: 379px) { .wk-chip b { font-size: 15px; font-stretch: 55%; } .wk-chip { padding: 0 5px; } .wk-sets { gap: 2px; } .wk-plates { font-size: 13px; } .wk-timer .t-info b { font-size: 12px; } body[data-wk="focus"].has-stage:not(:has(.view:is([data-timing="rest"], [data-timing="hold"], [data-timing="swap"]))) .stage { height: calc(var(--wk-hud) - 14px); } }
+@media (max-width: 349px) {
+  :root { --pad: 14px; } body[data-wk="focus"] { --wk-hud: 136px; } .wk-steps ol { margin: 0 -8px; } .wk-act .huge { font-size: 17px; }
+  .wk-timer .t-time { font-size: 28px; } .wk-plates { max-width: 250px; } body[data-wk="focus"].has-stage:not(:has(.view:is([data-timing="rest"], [data-timing="hold"], [data-timing="swap"]))) .stage { height: calc(var(--wk-hud) - 26px); }
+}
 @media (hover: hover) { .wk-list button:hover b, .wk-picks button:hover b { text-decoration: underline; text-underline-offset: 3px; } }
-@media (forced-colors: active) { :is(.wk-steps button, .wk-chip, .wk-n)::before { border: 1px solid; } }
+@media (forced-colors: active) { .wk-stepper { border: 1px solid; } .wk-stepper:has(input:focus) { outline: 3px solid Highlight; } [aria-current]:is(.wk-chip, .wk-steps button) { outline: 2px solid Highlight; } :is(.wk-steps button, .wk-chip, .wk-n)::before { border: 1px solid; } }

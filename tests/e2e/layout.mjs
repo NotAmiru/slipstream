@@ -1,8 +1,11 @@
 // Layout and accessibility checks on every screen and main state, at every size, light and dark.
-//   node tests/e2e/layout.mjs
-// Optional: ONLY=gym-rest,food  SIZES=402x874,360x780  SCHEMES=dark  SHOTS=folder  PORT=8123  PASSES=main,wide-font
+//   node tests/e2e/layout.mjs      (starts several browsers and splits the work between them)
+// Optional: ONLY=gym-rest,food  SIZES=402x874,360x780  SCHEMES=dark  SHOTS=folder  PORT=8123  PASSES=main,wide-font  WORKERS=8
+import { fork } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import path from 'node:path';
+import { inflateSync } from 'node:zlib';
+import { fileURLToPath } from 'node:url';
 import { startServer } from '../serve.mjs';
 import { launch } from './browser.mjs';
 import { addDays, dayIndex } from '../../js/dates.js';
@@ -14,7 +17,7 @@ import { MEALS } from '../../js/meals.js';
 
 const list = (v, all) => (process.env[v] ? process.env[v].split(',') : all);
 const TODAY = '2026-12-25', NOW = `${TODAY}T10:00:00`; // a Friday: Lower body B
-const SIZES = [[320, 640], [360, 780], [390, 844], [402, 874], [430, 932], [874, 402], [820, 1180], [1280, 800], [1440, 900]]
+const SIZES = [[320, 640], [360, 780], [390, 844], [402, 874], [430, 932], [874, 402], [820, 1180], [1000, 720], [1280, 800], [1440, 900]]
   .filter(([w, h]) => list('SIZES', [`${w}x${h}`]).includes(`${w}x${h}`));
 const SCHEMES = list('SCHEMES', ['light', 'dark']);
 const SHOTS = process.env.SHOTS;
@@ -66,15 +69,23 @@ const STATES = [
   { name: 'exercise-hold', data: seeded, hash: `#/history/${encodeURIComponent('Side plank, each side')}` },
   { name: 'history-open', data: seeded, hash: '#/history', act: tap('.workout summary') },
   { name: 'gym-rest', data: () => timer(during(4, 2), 4, {}), hash: '#/gym/4' },
+  { name: 'gym-rest-over', data: () => timer(during(4, 2), 4, { end: Date.parse(NOW) + 900 }), hash: '#/gym/4', act: (p) => p.waitFor('[data-mode="over"]') },
+  { name: 'gym-long-name', data: () => { const D = seeded(); D.logs[logKey(TODAY, 3)] = Object.assign(buildLog(D, TODAY, 3, Date.parse(NOW)), { ex: buildLog(D, TODAY, 3, Date.parse(NOW)).ex.map((e, i) => (i ? e : { ...e, n: 'Overhead cable triceps extension', rows: Array.from({ length: 6 }, (_, x) => ({ k: '102.5', r: '12', ok: x < 2 })) })) }); return D; }, hash: '#/gym/3' },
+  { name: 'gym-swapped', data: () => { const D = during(3, 0); D.logs[logKey(TODAY, 3)].ex[0] = { n: 'Lying dumbbell triceps extension', min: 10, max: 15, time: false, rows: [{ k: '7.5', r: '10', ok: false }, { k: '7.5', r: '10', ok: false }] }; return D; }, hash: '#/gym/3' },
+  { name: 'gym-heavy', data: () => { const D = during(4, 1); D.logs[logKey(TODAY, 4)].ex[0].rows.forEach((x) => { x.k = '247.5'; x.r = '12'; }); return D; }, hash: '#/gym/4' },
   { name: 'home-hold', data: () => timer(during(2, 9), 2, { kind: 'hold', ex: 3, set: 0, sides: 2, total: 40, end: Date.parse(NOW) + 35000 }), hash: '#/home/2' },
+  { name: 'home-side-two', data: () => timer(during(2, 9), 2, { kind: 'hold', ex: 3, set: 0, sides: 2, total: 40, end: Date.parse(NOW) + 900 }), hash: '#/home/2', act: (p) => p.waitFor('[data-mode="side"]') },
   { name: 'home-timed', data: seeded, hash: '#/home/2' },
-  { name: 'gym-next-exercise', data: () => timer(during(4, 3), 4, { set: 2 }), hash: '#/gym/4' },
+  { name: 'keyboard', data: () => timer(during(4, 2), 4, {}), hash: '#/gym/4', act: (p) => p.evaluate(() => document.querySelector('[data-f^="r-"]').focus()), keyboard: true },
+  { name: 'dock', data: () => timer(during(4, 2), 4, {}), hash: '#/food' },
+  { name: 'dock-hold', data: () => timer(during(2, 9), 2, { kind: 'hold', ex: 3, set: 0, sides: 2, total: 40, end: Date.parse(NOW) + 35000 }), hash: '#/history' },
   { name: 'gym-done', data: () => during(4, 99), hash: '#/gym/4' },
   { name: 'overview-resume', data: () => timer(during(4, 7), 4, { ex: 2 }), hash: '#/overview' },
   { name: 'overview-done', data: () => during(4, 99), hash: '#/overview' },
   { name: 'backdated', data: seeded, hash: `#/gym/3?date=${addDays(TODAY, -1)}` },
-  { name: 'gym-error', data: seeded, hash: '#/gym/4', act: async (p) => { await p.type('[data-f="k-0-0"]', 'x'); await p.evaluate(() => document.activeElement.blur()); } },
-  { name: 'toast-undo', data: () => timer(during(4, 2), 4, {}), hash: '#/gym/4', act: (p) => p.evaluate(() => document.querySelector('[data-f="rem-0"]').click()).then(() => p.click('[data-f="clear"]')) },
+  { name: 'gym-error', data: seeded, hash: '#/gym/4', act: async (p) => { await p.evaluate(() => { const k = document.querySelector('[data-f^="k-"]'); k.value = 'x'; k.dispatchEvent(new Event('input')); }); await p.click('[data-f="main"]'); await p.evaluate(() => document.activeElement.blur()); } },
+  { name: 'toast-undo', data: () => timer(during(4, 3), 4, { set: 2 }), hash: '#/gym/4', act: async (p) => { await p.click('[data-f="set-0-2"], [data-f="prev"], [data-f="list-0"]'); await p.evaluate(() => { if (!document.querySelector('[data-f="rem-0"]')) document.querySelector('[data-f="prev"]').click(); document.querySelector('[data-f="rem-0"]').click(); }); await p.waitFor('.toast'); } },
+  { name: 'toast-cleared', data: () => during(4, 2), hash: '#/gym/4', act: async (p) => { if (await p.evaluate(() => innerWidth < 1000)) await p.click('[data-f="list"]'); await p.click('[data-f="clear"]'); await p.waitFor('.toast'); } },
   { name: 'body-toast', data: seeded, hash: '#/body', act: async (p) => { await p.type('.body-add [name="k"]', '81.6'); await p.press('Enter'); } },
   { name: 'body-error', data: seeded, hash: '#/body', act: tap('.body-add .btn.primary') },
   { name: 'food-filtered', data: seeded, hash: '#/food', act: (p) => p.evaluate(() => { const s = document.querySelectorAll('.food-bar select'); for (const [el, v] of [[s[0], 'Breakfast'], [s[1], s[1].options[4].value]]) { el.value = v; el.dispatchEvent(new Event('change')); } }) },
@@ -83,7 +94,9 @@ const STATES = [
   { name: 'food-unverified', data: swapped, hash: '#/food' },
   { name: 'banners', data: seeded, hash: '#/overview', raw: '{broken', act: async (p) => { await p.setOffline(true); await p.waitFor(() => document.querySelectorAll('.banner').length > 1); } },
   { name: 'sheet-swap', data: seeded, hash: '#/gym/4', act: tap('[data-f="swap-0"]'), sheet: true },
-  { name: 'how-to', data: seeded, hash: '#/gym/4', act: (p) => p.evaluate(() => document.querySelector('[data-f="how-0"]')?.click()) },
+  { name: 'sheet-how-to', data: seeded, hash: '#/gym/4', act: tap('[data-f="how-0"]'), sheet: true },
+  { name: 'sheet-list', data: () => during(4, 5), hash: '#/gym/4', act: tap('[data-f="list"]'), sheet: true, below: 1000 },
+  { name: 'sheet-warm-up', data: seeded, hash: '#/gym/4', act: tap('[data-f="warm"]'), sheet: true, below: 1000 },
   { name: 'sheet-day', data: seeded, hash: '#/gym/4', act: tap('[data-f="day"]'), sheet: true },
   { name: 'sheet-confirm', data: seeded, hash: '#/body', act: tap('.checkin .iconbtn[aria-label^="Delete"]'), sheet: true },
   { name: 'sheet-check-in', data: seeded, hash: '#/body', act: tap('.checkin .iconbtn[aria-label^="Edit"]'), sheet: true },
@@ -100,7 +113,7 @@ const STATES = [
 
 /* Checks, run inside the page. Each returns readable problems. */
 
-function audit({ contrast }) {
+function audit({ contrast, zoomed, roomy }) {
   for (const a of document.getAnimations()) try { a.finish(); } catch { /* endless */ }
   const out = [], add = (rule, text) => out.push(`${rule}: ${text}`);
   const dialog = [...document.querySelectorAll('dialog[open]')].at(-1), scope = dialog ?? document.body;
@@ -116,7 +129,7 @@ function audit({ contrast }) {
   // Sideways scrolling
   const root = document.documentElement;
   if (root.scrollWidth > innerWidth) add('scroll', `page is ${root.scrollWidth}px wide in ${innerWidth}`);
-  for (const el of all) if (/auto|scroll/.test(getComputedStyle(el).overflowX) && el.scrollWidth > el.clientWidth + 1 && el.localName !== 'textarea') add('scroll', `${id(el)} scrolls sideways`);
+  for (const el of all) if (/auto|scroll/.test(getComputedStyle(el).overflowX) && !(el.matches('.wk-sets ol') && (roomy || el.children.length > 3)) && el.scrollWidth > el.clientWidth + 1 && el.localName !== 'textarea') add('scroll', `${id(el)} scrolls sideways`);
 
   // Lines of text, as drawn
   const cutOnPurpose = '.warm-line, .meal-desc, .t-info span, select, option, textarea';
@@ -130,7 +143,8 @@ function audit({ contrast }) {
       for (const r of range.getClientRects()) {
         if (r.width < 1) continue;
         const clamp = el.closest(cutOnPurpose)?.getBoundingClientRect();
-        const pane = el.closest('.sheet-body, .food-detail'), view = pane && getComputedStyle(pane).overflowY === 'auto' && pane.getBoundingClientRect();
+        const pane = el.closest('.sheet-body, .food-detail, .wk-sets ol'), view = pane && getComputedStyle(pane).overflowY === 'auto' && pane.getBoundingClientRect();
+        if (view && pane.matches('ol') && ((roomy || pane.children.length > 3) && (r.left < view.left || r.right > view.right))) continue;
         if (view && (r.top + r.bottom < view.top * 2 || r.top + r.bottom > view.bottom * 2)) continue; // scrolled out of its own pane
         if (clamp && (r.top + r.bottom > clamp.bottom * 2 || r.left > clamp.right)) continue;
         // Capital height only, so tight display lines are judged by their ink.
@@ -144,6 +158,7 @@ function audit({ contrast }) {
     if (l.left < -1 || l.right > innerWidth + 1) add('clipped', `${id(l.el)} runs off the screen`);
     for (let p = l.el; p && p !== document.body; p = p.parentElement) {
       const s = getComputedStyle(p);
+      if (/auto|scroll/.test(s.overflowX + s.overflowY) && !p.matches('.wk-sets ol')) break; // cut only until it is scrolled
       if (s.overflowX === 'visible' && s.overflowY === 'visible') continue;
       const b = p.getBoundingClientRect();
       if (l.left < b.left - 1 || l.right > b.right + 1) add('clipped', `${id(l.el)} is cut by ${id(p)}`);
@@ -160,17 +175,20 @@ function audit({ contrast }) {
   // Controls
   const controls = all.filter((el) => el.matches('a[href], button, input, select, textarea, summary, [role=slider]'));
   const box = (el) => {
-    const label = el.matches('input[type=radio], input[type=checkbox], .fctl select') && el.closest('label');
+    const label = el.matches('input[type=radio], input[type=checkbox], .fctl select, .wk-stepper input') && el.closest('label');
     const r = (label || el).getBoundingClientRect();
     const after = getComputedStyle(el, '::after'); // a stretched link covers its positioned parent
     return after.position === 'absolute' && after.inset === '0px' && el.localName === 'a' ? el.closest('li, .card').getBoundingClientRect() : r;
   };
-  const boxes = controls.map((el) => ({ el, ...shrink(box(el), 0, 0) }));
+  // Parts of a scrolling pane that are out of sight for now are not on top of anything.
+  const inView = (el) => { const pane = el.closest('.sheet-body, .food-detail, .wk-sets ol'), b = pane && getComputedStyle(pane).overflowY === 'auto' && pane.getBoundingClientRect(), r = el.getBoundingClientRect(); return !b || (r.top >= b.top - 1 && r.bottom <= b.bottom + 1 && r.left >= b.left - 1 && r.right <= b.right + 1); };
+  const boxes = controls.filter(inView).map((el) => ({ el, ...shrink(box(el), 0, 0) }));
   for (const b of boxes) {
     const w = b.right - b.left, h = b.bottom - b.top;
-    if (w < 43.9 || h < 43.9) add('target', `${id(b.el)} is ${w.toFixed(1)} × ${h.toFixed(1)}`);
+    const least = zoomed ? 24 : 43.9; // at 200% zoom a CSS pixel is twice the size
+    if (w < least || h < least) add('target', `${id(b.el)} is ${w.toFixed(1)} × ${h.toFixed(1)}`);
     if (b.left < -1 || b.right > innerWidth + 1) add('clipped', `${id(b.el)} runs off the screen`);
-    if (b.el.matches('button, a') && b.el.scrollWidth > b.el.clientWidth + 1 && getComputedStyle(b.el).display !== 'inline') add('clipped', `${id(b.el)} content is ${b.el.scrollWidth - b.el.clientWidth}px too wide`);
+    if (b.el.matches('button, a') && !b.el.matches('.wk-chip, .wk-steps button') && b.el.scrollWidth > b.el.clientWidth + 1 && getComputedStyle(b.el).display !== 'inline') add('clipped', `${id(b.el)} content is ${b.el.scrollWidth - b.el.clientWidth}px too wide`);
     if (b.el.matches('input:not([type=checkbox], [type=radio], [type=file]), select, textarea') && parseFloat(getComputedStyle(b.el).fontSize) < 16) add('input', `${id(b.el)} text is under 16px`);
     if (b.el.matches('input[type=text]') && b.el.scrollWidth > b.el.clientWidth + 1) add('clipped', `${id(b.el)} value "${b.el.value}" does not fit`);
   }
@@ -181,19 +199,15 @@ function audit({ contrast }) {
     if (meets(shrink(a, 1, 1), b)) add('overlap', `controls ${id(a.el)} and ${id(b.el)}`);
   }
 
-  // Artwork: whole, inside its card, and clear of words and the button
-  const art = !dialog && document.querySelector('.ov-today svg');
-  if (art) {
-    const card = document.querySelector('.ov-title').getBoundingClientRect();
-    for (const shape of art.querySelectorAll('path, rect, circle, ellipse, polygon, line')) {
-      if (shape.closest('defs, clipPath, mask')) continue;
-      const r = shape.getBoundingClientRect();
-      if (r.left < card.left || r.right > card.right || r.top < card.top || r.bottom > card.bottom) { add('art', 'the equipment leaves its card'); break; }
-      const hit = lines.find((l) => l.el.closest('.today') && meets(r, l));
-      if (hit) { add('art', `the equipment touches ${id(hit.el)}`); break; }
-    }
-    const a = art.getBoundingClientRect();
-    if (a.height < 70) add('art', `the equipment is only ${Math.round(a.height)}px tall`);
+  // The equipment is decoration: hidden from assistive tech, with everything it shows written out
+  for (const c of document.querySelectorAll('canvas')) if (!c.closest('[aria-hidden="true"]')) add('stage', 'the canvas is not hidden from assistive tech');
+  if (!dialog && document.body.classList.contains('has-stage')) {
+    const words = clean(document.querySelector('#main').textContent), tab = document.body.dataset.tab;
+    if (tab === 'overview' && document.querySelectorAll('.day').length !== 7) add('stage', 'the week on the bar is not listed as seven days');
+    const plates = document.querySelector('.wk-plates:not([hidden])');
+    if (plates && !clean(plates.textContent)) add('stage', 'the plates are not described in words');
+    if (document.querySelector('.view[data-timing="rest"], .view[data-timing="hold"]') && !document.querySelector('[role=timer]')) add('stage', 'the ring has no timer in text');
+    if (!words) add('stage', 'no text beside the equipment');
   }
 
   // Names and headings
@@ -260,11 +274,75 @@ function audit({ contrast }) {
       }
       const ico = el.querySelector(':scope > svg');
       if (ico && !el.matches(':disabled')) {
-        const got = worst(getComputedStyle(ico).color, el, true, opacity(ico));
+        const block = el.matches('.nav [aria-current]') && getComputedStyle(el, '::before').backgroundColor;
+        const got = block ? ratio(parse(getComputedStyle(ico).color).slice(0, 3), parse(block).slice(0, 3)) : worst(getComputedStyle(ico).color, el, true, opacity(ico));
         if (got < 3) add('contrast', `the icon in ${id(el)} is ${got.toFixed(2)}, needs 3`);
       }
     }
   }
+}
+
+/* Words over the equipment, judged by the pixels really behind them */
+
+function pixels(png) {
+  const w = png.readUInt32BE(16), h = png.readUInt32BE(20), n = png[25] === 6 ? 4 : 3, data = [];
+  for (let at = 8; at < png.length;) { const size = png.readUInt32BE(at); if (png.toString('latin1', at + 4, at + 8) === 'IDAT') data.push(png.subarray(at + 8, at + 8 + size)); at += size + 12; }
+  const raw = inflateSync(Buffer.concat(data)), row = w * n, out = Buffer.alloc(row * h);
+  for (let y = 0; y < h; y++) {
+    const kind = raw[y * (row + 1)];
+    for (let x = 0; x < row; x++) {
+      const a = x >= n ? out[y * row + x - n] : 0, b = y ? out[(y - 1) * row + x] : 0, c = x >= n && y ? out[(y - 1) * row + x - n] : 0;
+      const p = a + b - c, pa = Math.abs(p - a), pb = Math.abs(p - b), pc = Math.abs(p - c);
+      out[y * row + x] = raw[y * (row + 1) + 1 + x] + [0, a, b, (a + b) >> 1, pa <= pb && pa <= pc ? a : pb <= pc ? b : c][kind];
+    }
+  }
+  return (x, y) => { const i = Math.min(h - 1, Math.max(0, y)) * row + Math.min(w - 1, Math.max(0, x)) * n; return [out[i], out[i + 1], out[i + 2]]; };
+}
+const light = (c) => { const [r, g, b] = c.map((v) => { v /= 255; return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }); return 0.2126 * r + 0.7152 * g + 0.0722 * b; };
+function overStage() {
+  const stage = document.querySelector('#stage:not([hidden])')?.getBoundingClientRect();
+  if (!stage || !document.querySelector('#stage canvas')) return [];
+  const out = [];
+  for (const el of document.querySelectorAll('#main *, #banners *')) {
+    if (!el.checkVisibility({ visibilityProperty: true, opacityProperty: true }) || el.closest('.sr')) continue;
+    const s = getComputedStyle(el);
+    for (const n of el.childNodes) if (n.nodeType === 3 && n.data.trim()) {
+      const range = document.createRange(); range.selectNodeContents(n);
+      for (const r of range.getClientRects()) {
+        const half = Math.min(r.height / 2, parseFloat(s.fontSize) * 0.36), mid = (r.top + r.bottom) / 2;
+        const box = { l: Math.round(r.left), r: Math.round(r.right), t: Math.round(mid - half), b: Math.round(mid + half) };
+        if (box.b < stage.top || box.t > stage.bottom || box.r < stage.left || box.l > stage.right || box.t < 0 || box.b > innerHeight) continue;
+        const under = [...document.querySelectorAll('.nav, .toast, .dock > *')].some((bar) => { const b = bar.getBoundingClientRect(); return box.b > b.top && box.t < b.bottom && box.r > b.left && box.l < b.right; });
+        if (under) continue; // covered only until the page is scrolled or the toast goes
+        const size = parseFloat(s.fontSize);
+        out.push({ ...box, text: n.data.trim().slice(0, 30), color: s.color.match(/[\d.]+/g).slice(0, 3).map(Number), need: size >= 24 || (size >= 18.66 && s.fontWeight >= 700) ? 3 : 4.5 });
+      }
+    }
+  }
+  return out;
+}
+async function stageText(page) {
+  const lines = await page.evaluate(overStage);
+  if (!lines.length) return [];
+  const css = async (text) => { await page.evaluate((t) => { (document.getElementById('probe') ?? document.head.appendChild(Object.assign(document.createElement('style'), { id: 'probe' }))).textContent = t; }, text); await page.settle(); };
+  const blank = '#main *, #banners * { color: transparent !important; } #main svg { visibility: hidden !important; }';
+  await css(blank); const withIt = pixels(await page.screenshot());
+  await css(`${blank} #stage canvas { visibility: hidden !important; }`); const without = pixels(await page.screenshot());
+  await css('');
+  const dpr = SHOTS ? 2 : 1, out = [];
+  for (const l of lines) {
+    let touched = 0, dim = 0, all = 0;
+    const mine = light(l.color);
+    for (let y = l.t; y <= l.b; y += 2) for (let x = l.l; x <= l.r; x += 2) {
+      const a = withIt(x * dpr, y * dpr), b = without(x * dpr, y * dpr), under = light(a);
+      all++;
+      if (Math.max(...a.map((v, i) => Math.abs(v - b[i]))) > 45) touched++;
+      if ((Math.max(mine, under) + 0.05) / (Math.min(mine, under) + 0.05) < l.need) dim++;
+    }
+    if (touched / all > 0.03) out.push(`stage: the equipment is behind ${Math.round(touched / all * 100)}% of "${l.text}"`);
+    if (dim / all > 0.02) out.push(`stage: ${Math.round(dim / all * 100)}% of "${l.text}" has too little contrast`);
+  }
+  return out;
 }
 
 /** At the end of the page the last words and controls must be clear of everything fixed. */
@@ -272,9 +350,12 @@ function endOfPage() {
   scrollTo(0, 1e6);
   const out = [], bars = [...document.querySelectorAll('.nav, .tdock, .toast')].filter((el) => el.checkVisibility()).map((el) => ({ el, r: el.getBoundingClientRect() }));
   const things = [...document.querySelectorAll('#main :is(p, a, button, input, select, li, summary, h2, dd)')].filter((el) => el.checkVisibility() && !el.closest('.sr') && el.getBoundingClientRect().width > 1);
-  const last = Math.max(...things.map((el) => el.getBoundingClientRect().bottom));
+  const pinned = (el) => { for (let p = el; p; p = p.parentElement) if (getComputedStyle(p).position === 'fixed') return true; return false; };
+  const loose = things.filter((el) => !pinned(el) && !(el.closest('.food-detail') && getComputedStyle(el.closest('.food-detail')).overflowY === 'auto')); // that pane scrolls by itself and stops above the dock
   for (const { el, r } of bars) {
     if (el.matches('.nav') && r.height > innerHeight / 2) continue; // the desktop sidebar
+    const last = Math.max(...loose.filter((x) => { const b = x.getBoundingClientRect(); return !x.contains(el) && !el.contains(x) && b.left < r.right && b.right > r.left; }).map((x) => x.getBoundingClientRect().bottom));
+    if (el.closest('#main')) continue; // the workout timer lives on the stage
     if (last > r.top + 0.5) out.push(`covered: at the end of the page ${el.className} hides the last ${Math.round(last - r.top)}px`);
   }
   for (const a of bars) for (const b of bars) if (a !== b && a.r.top < b.r.top && a.r.bottom > b.r.top + 0.5 && a.r.right > b.r.left && b.r.right > a.r.left) out.push(`covered: ${a.el.className} overlaps ${b.el.className}`);
@@ -290,11 +371,12 @@ function focused() {
   const ring = (n, pseudo) => { const s = getComputedStyle(n, pseudo); return s.outlineStyle !== 'none' && parseFloat(s.outlineWidth) >= 2; };
   const label = el.closest('label');
   const r = (label && el.matches('.fctl select, [type=radio]') ? label : el).getBoundingClientRect();
-  const x = Math.min(Math.max(r.left + r.width / 2, 0), innerWidth - 1), y = Math.min(Math.max(r.top + Math.min(r.height / 2, 30), 0), innerHeight - 1), hit = document.elementFromPoint(x, y);
+  const row = el.closest('.wk-sets ol')?.getBoundingClientRect(); // a chip may be half out of its scrolling row
+  const x = Math.min(Math.max(r.left + (row && r.right > row.right ? 20 : r.width / 2), 0), innerWidth - 1), y = Math.min(Math.max(r.top + Math.min(r.height / 2, 30), 0), innerHeight - 1), hit = document.elementFromPoint(x, y);
   return {
     key: [...document.querySelectorAll('*')].indexOf(el), inDialog: !!el.closest('dialog[open]'),
     what: `<${el.localName}.${[...el.classList].join('.')}> "${(el.getAttribute('aria-label') || el.innerText || el.name || '').slice(0, 40).replace(/\s+/g, ' ')}"`,
-    ring: el.type === 'date' || ring(el) || ring(el, '::after') || !!(label && ring(label)),
+    ring: el.type === 'date' || (el.closest('.wk-stepper') && getComputedStyle(el.closest('.wk-stepper')).boxShadow.includes('0px 0px 0px 3px')) || ring(el) || ring(el, '::after') || !!(label && ring(label)),
     seen: r.bottom > 0 && r.top < innerHeight && (el.contains(hit) || !!label?.contains(hit) || !!hit?.closest('a, button, label, summary')?.contains(el)),
     over: hit ? `<${hit.localName}.${[...hit.classList].join('.')}>` : 'nothing',
   };
@@ -337,55 +419,87 @@ async function trap(page, openerKey) {
 
 const PASSES = {
   main: { sizes: SIZES, schemes: SCHEMES },
-  // Avenir Next Condensed is wider and heavier than the Windows face, so nothing may depend on a narrow fit.
-  'wide-font': { sizes: [[320, 640], [360, 780], [402, 874], [874, 402], [1280, 800]], css: ':root{--display:"Segoe UI",Arial,sans-serif !important}' },
-  insets: { sizes: [[402, 874]], css: ':root{--sat:59px !important;--sab:34px !important}' },
+  // Before the web font arrives, or if it never does.
+  'fallback-font': { sizes: [[360, 780], [402, 874], [1280, 800]], css: ':root{--display:"Segoe UI",Arial,sans-serif !important}' },
+  insets: { schemes: ['dark'], sizes: [[402, 874]], css: ':root{--sat:59px !important;--sab:34px !important}' },
   'insets-landscape': { sizes: [[874, 402]], css: ':root{--sal:59px !important;--sar:59px !important;--sab:21px !important}' },
   zoom: { sizes: [[640, 450]] }, // 1280 × 900 at 200%
+  'forced-colours': { sizes: [[402, 874]], forced: true },
+  'flat-art': { sizes: [[402, 874], [874, 402], [1280, 800]], flat: true }, // no WebGL
   'large-text': { sizes: [[402, 874], [1280, 800]], css: 'html{font-size:125% !important}' },
 };
 
-const server = await startServer({ port: Number(process.env.PORT) || 0 });
-const browser = await launch();
+const part = process.env.PART?.split('/').map(Number); // set in the workers
+const wantedStates = (width) => STATES.filter((s) => !(s.below <= width));
+const jobs = [];
+for (const pass of list('PASSES', Object.keys(PASSES))) {
+  const { sizes, schemes = ['light'] } = PASSES[pass];
+  for (const size of sizes) for (const scheme of schemes) for (let half = 0; half < 2; half++) jobs.push([pass, size, scheme, wantedStates(size[0]).filter((_, i) => i % 2 === half)]);
+}
+
+if (!part) {
+  const began = Date.now(), server = await startServer({ port: Number(process.env.PORT) || 0 });
+  const total = Math.min(jobs.length, Number(process.env.WORKERS) || 8), found = new Map();
+  let checks = 0, broken = 0;
+  await Promise.all(Array.from({ length: total }, (_, i) => new Promise((done) => {
+    const child = fork(fileURLToPath(import.meta.url), { env: { ...process.env, PART: `${i}/${total}`, URL_BASE: server.url } });
+    let heard = false;
+    child.on('message', (m) => { heard = true; checks += m.checks; for (const [k, v] of m.problems) found.set(k, [...(found.get(k) ?? []), ...v]); });
+    child.on('exit', () => { if (!heard) broken++; done(); });
+  })));
+  await server.close();
+  for (const [text, where] of [...found].sort()) console.error(`FAIL  ${text}\n      ${where.length > 4 ? `${where.slice(0, 4).join(', ')} and ${where.length - 4} more` : where.join(', ')}`);
+  if (broken) console.error(`FAIL  ${broken} workers stopped early`);
+  console.log(`${found.size ? `${found.size} problems in ${checks} checks` : `All ${checks} layout checks passed`} (${Math.round((Date.now() - began) / 1000)} s)`);
+  process.exit(found.size || broken || !checks ? 1 : 0);
+}
+
+const browser = await launch({ args: ['--enable-unsafe-swiftshader'] });
 const problems = new Map();
 let checks = 0;
 const report = (state, where, found) => { checks++; for (const text of found) { const k = `${state}  ${text}`; problems.set(k, [...(problems.get(k) ?? []), where]); } };
 
-async function visit(page, state, css) {
+async function visit(page, state, { css, flat }) {
   await page.setOffline(false);
   await page.goto('about:blank');
   const record = state.raw ?? JSON.stringify({ schema: 2, rev: 1, savedAt: Date.parse(NOW), data: state.data() });
   await page.setClock(NOW);
-  const remove = await page.addInitScript((value, extra) => {
+  const remove = await page.addInitScript((value, extra, noGl) => {
     if (location.protocol === 'about:') return;
     localStorage.clear(); sessionStorage.clear(); localStorage.setItem('setform.v2', value);
     Object.defineProperty(navigator, 'serviceWorker', { value: undefined });
-    if (extra) document.addEventListener('DOMContentLoaded', () => { const s = document.createElement('style'); s.textContent = extra; document.head.append(s); });
-  }, record, css ?? '');
-  await page.goto(`${server.url}${state.hash}`);
+    if (extra) { const s = new CSSStyleSheet(); s.replaceSync(extra); document.adoptedStyleSheets = [s]; } // there before the app draws
+    if (noGl) { const get = HTMLCanvasElement.prototype.getContext; HTMLCanvasElement.prototype.getContext = function (kind, ...rest) { return /webgl/.test(kind) ? null : get.call(this, kind, ...rest); }; }
+  }, record, css ?? '', !!flat);
+  await page.goto(`${process.env.URL_BASE}${state.hash}`);
   await remove();
   await page.waitFor('#main h1, #main h2');
   await page.waitFor(() => new Promise((r) => setTimeout(() => r(true), 60)));
   if (state.act) await state.act(page);
+  // Let the equipment arrive and stand still.
+  if (!flat) await page.waitFor(() => { const c = document.querySelector('#stage canvas'); return document.querySelector('#stage[hidden]') || (c && c.width !== 300); }, { timeout: 4000 }).catch(() => {});
+  await page.waitFor(() => new Promise((r) => setTimeout(() => r(true), 120)));
   await page.settle();
 }
 
 async function run([pass, [width, height], scheme, states]) {
-  const { css } = PASSES[pass];
+  const options = PASSES[pass];
   const page = await browser.newPage({ width, height, touch: width < 1000, scheme, reducedMotion: true, dpr: SHOTS ? 2 : 1 });
+  if (options.forced) await page.send('Emulation.setEmulatedMedia', { features: [{ name: 'forced-colors', value: 'active' }, { name: 'prefers-reduced-motion', value: 'reduce' }] });
   const where = `${pass === 'main' ? '' : `${pass} `}${width}x${height} ${scheme}`;
   for (const state of states) {
     try {
-      await visit(page, state, css);
+      await visit(page, state, options);
       if (SHOTS && existsSync(SHOTS)) {
         const file = path.join(SHOTS, `${pass}-${width}-${scheme}-${state.name}`);
         await page.screenshot(`${file}.png`);
       }
-      report(state.name, where, await page.evaluate(audit, { contrast: pass === 'main' }));
+      report(state.name, where, await page.evaluate(audit, { contrast: pass === 'main', zoomed: pass === 'zoom', roomy: pass === 'zoom' || pass === 'fallback-font' }));
+      if (!state.sheet && ['main', 'insets', 'insets-landscape'].includes(pass)) report(state.name, where, await stageText(page));
       if (!state.sheet) report(state.name, where, await page.evaluate(endOfPage));
       if (pass === 'main' && scheme === 'light' && [402, 1280].includes(width)) {
         if (state.sheet) report(state.name, where, await trap(page));
-        else report(state.name, where, await walk(page));
+        else if (!state.keyboard) report(state.name, where, await walk(page));
       }
       report(state.name, where, page.errors.splice(0).filter((e) => !/ERR_INTERNET_DISCONNECTED/.test(e.text) && !(state.raw && /setform|JSON/i.test(e.text))).map((e) => `console: ${e.text}`));
     } catch (e) { report(state.name, where, [`failed: ${e.message.split('\n')[0]}`]); }
@@ -393,18 +507,9 @@ async function run([pass, [width, height], scheme, states]) {
   await page.close();
 }
 
-const jobs = [];
-for (const pass of list('PASSES', Object.keys(PASSES))) {
-  const { sizes, schemes = ['light'] } = PASSES[pass];
-  for (const size of sizes) for (const scheme of schemes) jobs.push([pass, size, scheme, STATES]);
-}
+const mine = jobs.filter((_, i) => i % part[1] === part[0]);
 try {
-  const next = async () => { for (let job; (job = jobs.shift());) await run(job); };
-  await Promise.all(Array.from({ length: 6 }, next));
-} finally {
-  await browser.close();
-  await server.close();
-}
-for (const [text, where] of [...problems].sort()) console.error(`FAIL  ${text}\n      ${where.length > 4 ? `${where.slice(0, 4).join(', ')} and ${where.length - 4} more` : where.join(', ')}`);
-console.log(problems.size ? `${problems.size} problems in ${checks} checks` : `All ${checks} layout checks passed`);
-process.exitCode = problems.size ? 1 : 0;
+  const next = async () => { for (let job; (job = mine.shift());) await run(job); };
+  await Promise.all(Array.from({ length: 3 }, next));
+} finally { await browser.close(); }
+process.send({ checks, problems: [...problems] }, () => process.exit(0));

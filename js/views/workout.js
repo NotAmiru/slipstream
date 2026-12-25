@@ -8,7 +8,7 @@ import {
 import {
   cancelTimer, clock, complete, getTimer, nextUp, onTimer, settle, showTimerIn, startHold, startRest, unlockAudio
 } from '../timer.js';
-import { platesFor } from '../stage/stage.js';
+import { platesFor } from '../plates.js';
 
 const SHORT = ['Upper A', 'Lower A', 'Core', 'Upper B', 'Lower B', 'Full body', 'Mobility'];
 const MAX = { k: 1000, r: 999, s: 3600 };
@@ -77,7 +77,7 @@ export function render(root, params, ctx) {
   if ((params[0] !== undefined || askedDate || date !== today) && location.hash !== canonical && again.date === date) history.replaceState(null, '', canonical);
 
   const W = WORKOUTS[pid], isToday = date === today;
-  let draft = buildLog(store.data, date, pid), own = false, alive = true, moveT = 0, lastTap = -DOUBLE_TAP, dismissToast = null, timing = null, slide = 0, wasOpen = false;
+  let draft = buildLog(store.data, date, pid), own = false, alive = true, moveT = 0, lastTap = -DOUBLE_TAP, dismissToast = null, pressing = false, timing = null, slide = 0, wasOpen = false;
   const inherited = new Set(), typedIn = new Set(); // which weights followed an earlier set, and which were chosen
   const log = () => getLog(store.data, date, pid) ?? draft;
   // A workout started late in the evening keeps its timers after midnight.
@@ -408,7 +408,7 @@ export function render(root, params, ctx) {
     const i = cur, s = sel, e = log().ex[i], { k, r, fail } = boxes;
     for (const [box, field] of [[k, 'k'], [r, 'r']]) {
       const c = box && check(field, box.value, e.time);
-      if (c?.error) { fail(box, c.error, true); return; }
+      if (c?.error) { lastTap = -DOUBLE_TAP; fail(box, c.error, true); return; }
     }
     stay(); dismissToast?.(); dismissToast = null;
     const values = { k: k ? tidy(k.value) : '', r: tidy(r.value) };
@@ -420,6 +420,7 @@ export function render(root, params, ctx) {
     });
     hideKeyboard();
     if (!result) return paint();
+    inherited.delete(`${i}.${s}`); typedIn.add(`${i}.${s}`); // a logged weight is a chosen one, even if unticked later
     unlockAudio();
     const t = getTimer();
     if (result.done) cancelTimer({ key });
@@ -434,16 +435,18 @@ export function render(root, params, ctx) {
   function logged(i, s) {
     const next = log().ex[i].rows.findIndex(x => !x.ok);
     slide = 0;
-    if (cur === i && next >= 0) sel = next;
+    if (cur === i && sel === s && next >= 0) sel = next; // a timer must not pull someone off another set
     paint();
     focusBox.querySelector(`[data-f="set-${i}-${s}"]`)?.classList.add('pop');
     if (cur !== i || next >= 0) return;
-    moveT = setTimeout(() => {
-      if (!alive || document.querySelector('dialog[open]')) return;
+    const move = () => {
+      if (!alive || document.querySelector('dialog[open]') || (root.contains(document.activeElement) && document.activeElement.matches('input'))) return;
+      if (pressing) { moveT = setTimeout(move, 300); return; } // wait for the finger to lift, and for its tap to count
       lastTap = performance.now();
       const n = nextUp(log(), i);
       if (n) { go(n.ex, n.set); announce(`Next: ${log().ex[n.ex].n}`); } else finish();
-    }, MOVE_ON);
+    };
+    moveT = setTimeout(move, MOVE_ON);
   }
   function untick() {
     const i = cur, s = sel;
@@ -455,7 +458,7 @@ export function render(root, params, ctx) {
   }
   function begin(side, sides) {
     const i = cur, s = sel, e = log().ex[i], c = check('r', boxes.r.value, true);
-    if (c.error) return boxes.fail(boxes.r, c.error, true);
+    if (c.error) { lastTap = -DOUBLE_TAP; return boxes.fail(boxes.r, c.error, true); }
     stay(); hideKeyboard();
     // Saved first, so the finished hold has a set to tick.
     if (!edit(i, e.n, x => { x.rows[s].r = String(c.value); return true; })) return paint();
@@ -465,6 +468,7 @@ export function render(root, params, ctx) {
   function addOne(i) {
     stay();
     edit(i, log().ex[i].n, (_, L) => { addSet(L, i); });
+    inherited.add(`${i}.${log().ex[i].rows.length - 1}`);
     sel = freeSet(i); slide = 0; paint(); announce(`${plural(log().ex[i].rows.length, 'set')} now`);
   }
   function removeOne(i) {
@@ -565,7 +569,7 @@ export function render(root, params, ctx) {
   let from = null;
   focusBox.addEventListener('touchstart', ev => {
     const t = ev.touches[0], strip = ev.target.closest('.wk-sets ol');
-    from = ev.touches.length > 1 || cur === null || ev.target.closest('input') || (strip && strip.scrollWidth > strip.clientWidth) ? null : { x: t.clientX, y: t.clientY, at: performance.now() };
+    from = ev.touches.length > 1 || cur === null || ev.target.closest('input') || (strip && strip.scrollWidth > strip.clientWidth) ? null : { x: t.clientX, y: t.clientY, at: ev.timeStamp };
   }, { passive: true });
   // Sideways drags are ours. Otherwise the browser starts a fling of its own and the next tap only stops that.
   focusBox.addEventListener('touchmove', ev => {
@@ -575,7 +579,7 @@ export function render(root, params, ctx) {
   }, { passive: false });
   focusBox.addEventListener('touchend', ev => {
     if (!from) return;
-    const t = ev.changedTouches[0], x = t.clientX - from.x, y = t.clientY - from.y, quick = performance.now() - from.at < 700;
+    const t = ev.changedTouches[0], x = t.clientX - from.x, y = t.clientY - from.y, quick = ev.timeStamp - from.at < 700;
     from = null;
     if (quick && Math.abs(x) > 60 && Math.abs(x) > 2 * Math.abs(y)) go(cur + (x < 0 ? 1 : -1));
   }, { passive: true });
@@ -605,7 +609,10 @@ export function render(root, params, ctx) {
   function place() {
     if (alive && root.isConnected) document.body.style.setProperty('--wk-y', `${Math.round(hud.getBoundingClientRect().top + scrollY)}px`);
   }
+  const turned = () => requestAnimationFrame(place);
+  addEventListener('resize', turned);
   const banners = new ResizeObserver(place);
+  banners.observe(hud); banners.observe(root);
   if (document.getElementById('banners')) banners.observe(document.getElementById('banners'));
 
   let release;
@@ -627,19 +634,23 @@ export function render(root, params, ctx) {
     if (timer.key !== key || !alive) return;
     if (type === 'show') { const n = nextUp(log(), timer.ex); if (n) go(n.ex, n.set); scrollTo(0, 0); return; }
     if (timer.kind !== 'hold') return;
+    if (type === 'set' || type === 'side') lastTap = performance.now(); // a tap meant for Stop must not start the next one
     if (type === 'set') logged(timer.ex, timer.set); else { slide = 0; paint(); }
   });
   const offStore = store.subscribe((_, { source }) => {
     if (own || !alive || (source !== 'external' && source !== 'replace')) return;
     if (!getLog(store.data, date, pid)) draft = buildLog(store.data, date, pid);
+    inherited.clear(); // the weights may now be ones chosen in the other tab
     // Another tab has logged the set on show: move to the next one, unless something is being typed.
     if (wasOpen && log().ex[cur]?.rows[sel]?.ok && !document.activeElement?.matches('input')) sel = freeSet(cur);
     slide = 0; paint();
   });
   const relayout = () => { slide = 0; paint(); };
   wide.addEventListener('change', relayout);
+  const press = ev => { pressing = ev.type === 'pointerdown'; }, presses = ['pointerdown', 'pointerup', 'pointercancel'];
+  for (const type of presses) addEventListener(type, press, true);
   return () => {
-    alive = false; clearTimeout(moveT); offTimer(); offStore(); banners.disconnect(); wide.removeEventListener('change', relayout); release();
-    delete document.body.dataset.wk; document.body.style.removeProperty('--wk-y');
+    alive = false; clearTimeout(moveT); offTimer(); offStore(); banners.disconnect(); for (const type of presses) removeEventListener(type, press, true); wide.removeEventListener('change', relayout); release();
+    removeEventListener('resize', turned); delete document.body.dataset.wk; document.body.style.removeProperty('--wk-y');
   };
 }

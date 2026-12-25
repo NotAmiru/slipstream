@@ -1,6 +1,6 @@
 /* Setform service worker: a versioned, offline-first app shell.
    VERSION is written by `node tests/stamp.mjs`. Run it after changing any shell file. */
-const VERSION = '9e465e85f867';
+const VERSION = '4c747c53ef95';
 
 const FILES = [
   'js/stage/stage.js',
@@ -29,6 +29,7 @@ const FILES = [
   'js/foodlogic.js',
   'js/pwa.js',
   'js/art.js',
+  'js/plates.js',
   'js/views/overview.js',
   'js/views/plan.js',
   'js/views/workout.js',

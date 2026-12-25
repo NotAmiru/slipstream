@@ -8,6 +8,7 @@ import { startServer } from '../serve.mjs';
 import { launch } from './browser.mjs';
 import { emptyData } from '../../js/backup.js';
 import { buildLog, logKey } from '../../js/training.js';
+import { addDays } from '../../js/dates.js';
 
 const TODAY = '2026-12-25'; // a Friday: Lower body B
 const temp = await mkdtemp(path.join(os.tmpdir(), 'setform-overview-'));
@@ -25,9 +26,9 @@ function data(...logs) {
   }
   return D;
 }
-async function open(hash, D, { init, ...options } = {}) {
+async function open(hash, D, { init, at = `${TODAY}T10:00:00`, ...options } = {}) {
   const page = await browser.newPage({ width: 402, height: 874, touch: true, reducedMotion: true, ...options });
-  await page.setClock(`${TODAY}T10:00:00`);
+  await page.setClock(at);
   if (D) await page.addInitScript((d) => { if (!localStorage['setform.v2']) localStorage['setform.v2'] = JSON.stringify({ schema: 2, rev: 1, savedAt: '', data: d }); }, D);
   if (init) await page.addInitScript(init);
   await page.goto(server.url + hash);
@@ -88,6 +89,54 @@ const steps = {
     });
     await page.tap('[data-tab=overview]');
     await page.waitFor(() => document.querySelectorAll('.plate.on').length === 2);
+    return page;
+  },
+  async 'typing without ticking is not training'() {
+    const D = data([TODAY, 4, 0]);
+    D.logs['2026-12-25_4'].ex[0].rows[0].k = '60';
+    const page = await open('#/overview', D);
+    assert.equal(await text(page, '.ov-go'), 'Start workout');
+    assert.match(await text(page, '.ov-sums'), /Week streak 0 .*Gym days 0 of 4 .*Sets done 0/);
+    assert.equal(await count(page, '.plate.on') + await count(page, '.wks-bar .disc'), 0);
+    return page;
+  },
+  async 'streak: a gap, an unfinished week and New Year'() {
+    const week = (monday, n = 3) => Array.from({ length: n }, (_, i) => [addDays(monday, i), i, 1]);
+    const past = [...week('2026-12-07'), ...week('2026-12-21'), ...week('2026-12-28', 5)];
+    for (const [at, extra, run, days] of [['2027-01-05', [], 2, 0], ['2027-01-06', week('2027-01-04'), 3, 3], ['2027-01-03', [], 2, 5]]) {
+      const page = await open('#/overview', data(...past, ...extra), { at: `${at}T10:00:00` });
+      assert.match(await text(page, '.ov-sums'), new RegExp(`Week streak ${run} `), at);
+      assert.equal(await count(page, '.wks tbody tr:first-child .disc'), days, at);
+      assert.equal(await count(page, '.wks tbody tr'), 8);
+      await page.close();
+    }
+  },
+  async 'clock changes and time zones do not move a day'() {
+    const D = data(['2026-03-27', 4, 1], ['2026-03-28', 5, 1], ['2026-03-29', 6, 1]);
+    for (const [timezone, at, today, sums] of [
+      ['Europe/London', '2026-03-29T00:30:00Z', 'Sunday 29 March 2026', /streak 1 .*Gym days 1 of 4 Home days 2 of 3/],
+      ['Europe/London', '2026-03-29T22:30:00Z', 'Sunday 29 March 2026', /streak 1 .*Gym days 1 of 4 Home days 2 of 3/],
+      ['Europe/London', '2026-03-29T23:30:00Z', 'Monday 30 March 2026', /streak 1 .*Gym days 0 of 4 Home days 0 of 3/],
+      ['Pacific/Auckland', '2026-03-28T12:00:00Z', 'Sunday 29 March 2026', /streak 1 .*Gym days 1 of 4 Home days 2 of 3/],
+    ]) {
+      const page = await open('#/overview', D, { timezone, at });
+      assert.equal(await text(page, '.ov-when p'), today, at);
+      assert.match(await text(page, '.ov-sums'), sums, at);
+      await page.close();
+    }
+  },
+  async 'new bests: load first, then reps, never a first session'() {
+    const D = data(['2026-11-23', 0, 2], ['2026-12-07', 0, 2], ['2026-12-08', 1, 3]);
+    const set = (date, ...sets) => sets.forEach(([k, r], i) => Object.assign(D.logs[`${date}_0`].ex[0].rows[i], { k: String(k), r: String(r) }));
+    set('2026-11-23', [60, 8], [62.5, 6]); set('2026-12-07', [60, 12], [62.5, 6]);
+    let page = await open('#/overview', D);
+    assert.equal(await count(page, '.best'), 0, 'more reps with less weight is not a best');
+    await page.close();
+    Object.assign(D.logs, data(['2026-12-14', 0, 2]).logs);
+    set('2026-12-14', [62.5, 7], [60, 8]);
+    page = await open('#/overview', D);
+    assert.equal(await count(page, '.best'), 1);
+    assert.match(await text(page, '.best'), /Barbell bench press 62\.5 kg × 7 14 Dec, was 62\.5 kg × 6/);
     return page;
   },
   async 'works without WebGL'() {

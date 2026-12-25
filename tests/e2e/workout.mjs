@@ -106,8 +106,7 @@ journey('steppers: one step a tap, a run while held, and suggested weights follo
 
 journey('log, double tap, rest, +15, next exercise, untick', async (open) => {
   const p = await open('#/gym');
-  await p.tap(act('log'));
-  await p.evaluate(() => document.querySelector('[data-act="log"]').click());
+  await p.evaluate(() => { for (let i = 0; i < 2; i++) document.querySelector('[data-act="log"]').click(); });
   let D = await saved(p);
   assert.deepEqual(D.logs[GYM].ex[0].rows.map((r) => r.ok), [true, false, false], 'one tap, one set');
   assert.deepEqual([D.timer.kind, D.timer.total], ['rest', 180]);
@@ -221,8 +220,7 @@ journey('side plank: side 1, reload, side 2, tick, rest', async (open) => {
 
 journey('holds: stop, log without the timer, and one finished after a swap is dropped', async (open) => {
   const p = await open('#/home', { at: WED });
-  await p.tap(act('start'));
-  await p.evaluate(() => document.querySelector('[data-act="stop"]').click());
+  await p.evaluate(() => { for (const a of ['start', 'stop']) document.querySelector(`[data-act="${a}"]`).click(); });
   assert.equal((await saved(p)).timer.kind, 'hold', 'a double tap does not stop it');
   await press(p, 'stop');
   assert.equal((await saved(p)).timer, null);
@@ -349,6 +347,303 @@ journey('the last set finishes the workout, and it stays editable', async (open)
   await p.tap(F('ex-1'));
   await p.tap(F('untick'));
   await p.waitFor(() => /^17 of/.test(document.querySelector('.wk-top small').innerText));
+});
+
+/* Progression, days and moments that are easy to get wrong */
+
+/** A log whose exercise i has the given [k, r, ok] rows; the rest are left unticked. */
+const logged = (date, pid, sets) => {
+  const L = workout(date, pid, { ticks: 0 });
+  for (const [i, list] of Object.entries(sets)) L.ex[i].rows = list.map(([k, r, ok = true]) => ({ k: String(k), r: String(r), ok }));
+  return L;
+};
+const touch = (p, type, at) => p.send('Input.dispatchTouchEvent', { type, touchPoints: at ? [at] : [] });
+const spot = (p, s) => p.evaluate((q) => { const r = document.querySelector(q).getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; }, s);
+/** The weights or reps of every set of the exercise on screen, read from its boxes. */
+async function shown(p, field, i, sets) {
+  const out = [];
+  for (let s = 0; s < sets; s++) { await p.tap(F(`set-${i}-${s}`)); out.push(await value(p, F(`${field}-${i}-${s}`))); }
+  return out;
+}
+
+journey('weights go up per set, only when every prescribed set reached the top', async (open) => {
+  const p = await open('#/gym/0', { at: '2026-12-21T10:00:00', data: { ...emptyData(), logs: { '2026-12-14_0': logged('2026-12-14', 0, {
+    0: [[60, 8], [62.5, 8], [65, 9]], // all at the top
+    1: [[50, 10], [50, 10], [50, 9]], // one short
+    2: [[20, 10], [20, 10], [22, 10, false]], // one not ticked
+    3: [[40, 12], [40, 12]], // one removed
+  }) } } });
+  assert.deepEqual([await shown(p, 'k', 0, 3), await shown(p, 'r', 0, 3)], [['62.5', '65', '67.5'], ['6', '6', '6']]);
+  assert.match(await text(p, '.wk-last'), /60 kg × 8 · 62\.5 kg × 8 · 65 kg × 9.*Up 2\.5 kg/);
+  for (const [i, want] of [[1, ['50', '50', '50']], [2, ['20', '20', '20']], [3, ['40', '40', '40']]]) {
+    await p.tap(F(`ex-${i}`));
+    assert.deepEqual(await shown(p, 'k', i, 3), want);
+  }
+  assert.deepEqual(Object.keys((await saved(p)).logs), ['2026-12-14_0'], 'looking saves nothing');
+});
+
+journey('swaps have their own history and their own kind of target', async (open) => {
+  const old = logged('2026-12-19', 5, { 1: [['', 45], ['', 45], ['', 40]] });
+  Object.assign(old.ex[1], { n: 'Wall sit', min: 30, max: 60, time: true });
+  const p = await open('#/home/5', { at: '2026-12-26T10:00:00', data: { ...emptyData(), logs: { '2026-12-19_5': old } } });
+  await p.tap(F('ex-1'));
+  assert.equal(await value(p, F('r-1-0')), '12', 'the squat has never been done');
+  await p.tap(F('swap-1'));
+  await p.tap('.wk-picks button', { text: 'Wall sit' });
+  await p.waitFor(act('start'));
+  assert.match(await text(p, '.wk-aim'), /30–60 seconds/);
+  assert.deepEqual([await shown(p, 'r', 1, 3), await value(p, F('k-1-0'))], [['45', '45', '40'], undefined]);
+  await p.goto(`${server.url}#/gym/4`);
+  await p.waitFor(F('ex-5'));
+  await p.tap(F('ex-5'));
+  await p.waitFor(act('start'));
+  await p.tap(F('swap-5'));
+  await p.tap('.wk-picks button', { text: 'Hanging knee raise' });
+  await p.waitFor(act('log'));
+  const e = (await saved(p)).logs['2026-12-26_4'].ex[5];
+  assert.deepEqual([e.min, e.max, e.time, await value(p, F('k-5-0'))], [8, 12, false, undefined]);
+});
+
+journey('a new weight reaches untouched sets, never a typed, logged or unticked one', async (open) => {
+  const p = await open('#/gym', { data: emptyData() });
+  const weights = async () => (await rows(p, GYM)).map((r) => r.k);
+  await p.type(F('k-0-0'), '60');
+  await p.tap(F('add-0'));
+  await p.tap(F('set-0-0'));
+  await p.type(F('k-0-0'), '65');
+  assert.deepEqual(await weights(), ['65', '65', '65', '65'], 'an added set follows too');
+  await press(p, 'log');
+  await press(p, 'log');
+  await p.tap(F('set-0-1'));
+  await p.tap(F('untick'));
+  await p.tap(F('set-0-0'));
+  await p.type(F('k-0-0'), '90'); // correcting set 1 must not rewrite what set 2 was
+  assert.deepEqual((await weights()).slice(0, 2), ['90', '65']);
+  await p.tap(F('set-0-3'));
+  await p.type(F('k-0-3'), '40');
+  await p.tap(F('set-0-1'));
+  await p.tap(F('k+'));
+  assert.deepEqual(await weights(), ['90', '70', '70', '40']);
+});
+
+journey('small steps stay exact, and the bar is not forced on anyone', async (open) => {
+  const p = await open('#/gym/3', { at: '2026-12-24T18:00:00', data: emptyData() });
+  await p.tap(F('ex-3')); // cable fly, 1.25 kg a step
+  for (let i = 0; i < 9; i++) await p.tap(F('k+'));
+  assert.equal(await value(p, F('k-3-0')), '11.25');
+  for (let i = 0; i < 10; i++) await p.tap(F('k-'));
+  assert.equal(await value(p, F('k-3-0')), '0');
+  await p.tap(F('ex-0'));
+  await p.tap(F('k+'));
+  assert.deepEqual([await value(p, F('k-0-0')), await text(p, '.wk-plates')], ['20', 'Empty bar · 20 kg bar']);
+  await p.tap(F('k-'));
+  assert.deepEqual([await value(p, F('k-0-0')), await text(p, '.wk-plates')], ['17.5', 'Lighter than a 20 kg bar']);
+  await p.tap(act('log'));
+  assert.equal((await rows(p, '2026-12-24_3'))[0].k, '17.5');
+});
+
+journey('awkward input is refused, and a logged set is stored clean', async (open) => {
+  const p = await open('#/gym', { data: emptyData() });
+  await p.type(F('k-0-0'), '72.5');
+  for (const bad of ['.', '-5', 'abc', '9999']) {
+    await p.type(F('k-0-0'), bad);
+    assert.notEqual(await text(p, '#wk-err'), '', bad);
+    await p.tap(act('log'));
+    const row = (await rows(p, GYM))[0];
+    assert.deepEqual([row.k === bad, row.ok], [false, false], bad);
+  }
+  await p.type(F('k-0-0'), '');
+  await p.send('Input.insertText', { text: ' 70 kg' });
+  assert.notEqual(await text(p, '#wk-err'), '');
+  await p.type(F('k-0-0'), '70.');
+  await p.type(F('r-0-0'), '08');
+  await p.tap(act('log'));
+  assert.deepEqual((await rows(p, GYM))[0], { k: '70', r: '8', ok: true });
+  await p.tap(F('set-0-0'));
+  await p.type(F('k-0-0'), '71.');
+  assert.equal((await rows(p, GYM))[0].k, '71');
+  await p.press('5');
+  assert.equal((await rows(p, GYM))[0].k, '71.5');
+});
+
+journey('the move to the next exercise waits for a finger that is down', async (open) => {
+  const p = await open('#/gym', { data: withLogs({ [GYM]: workout('2026-12-25', 4, { ticks: 2 }) }) });
+  await p.tap(act('log'));
+  const at = await spot(p, '.wk-aim');
+  await touch(p, 'touchStart', at);
+  await wait(1600);
+  assert.equal(await text(p, '.wk-focus h2'), 'Deadlift');
+  await touch(p, 'touchEnd');
+  await heading(p, 'Leg press');
+});
+
+journey('a hold that ends leaves someone typing in another set alone', async (open) => {
+  const p = await open('#/home', { at: WED });
+  await p.tap(act('start'));
+  await state(p, 'hold');
+  await p.tap(F('set-0-2'));
+  await p.type(F('r-0-2'), '5');
+  await p.advanceClock(41000);
+  await state(p, 'rest');
+  assert.equal(await focused(p), 'r-0-2');
+  await p.press('5');
+  assert.deepEqual((await rows(p, HOME)).map((r) => [r.r, r.ok]), [['40', true], ['40', false], ['55', false]]);
+});
+
+journey('a tap meant for Stop does not start the next hold', async (open) => {
+  const p = await open('#/home', { at: WED });
+  await p.tap(act('start'));
+  await wait(480);
+  // Lands just after the hold has ended.
+  await p.evaluate(() => document.addEventListener('visibilitychange', () => document.querySelector('[data-f="main"]').click(), { once: true }));
+  await p.advanceClock(41000);
+  const D = await saved(p);
+  assert.deepEqual([D.timer.kind, D.logs[HOME].ex[0].rows.map((r) => r.ok)], ['rest', [true, false, false]]);
+});
+
+journey('the equipment can be reached by a finger', async (open) => {
+  const p = await open('#/gym');
+  await p.waitFor('.stage canvas');
+  assert.equal(await p.evaluate(({ x, y }) => document.elementFromPoint(x, y).localName, await spot(p, '.wk-hud')), 'canvas');
+});
+
+journey('dragging: the stage spins, the page scrolls, and neither changes exercise', async (open) => {
+  const p = await open('#/gym', { height: 560 });
+  await p.waitFor('.stage canvas');
+  const drag = async (from, dx, dy) => {
+    await touch(p, 'touchStart', from);
+    for (let k = 1; k <= 8; k++) { await wait(15); await touch(p, 'touchMove', { x: from.x + dx * k / 8, y: from.y + dy * k / 8 }); }
+    await touch(p, 'touchEnd'); await wait(150);
+  };
+  const stage = await spot(p, '.wk-hud');
+  await drag(stage, -150, 5);
+  assert.equal(await text(p, '.wk-focus h2'), 'Deadlift');
+  await drag(await spot(p, '.wk-aim'), 40, -200);
+  assert.equal(await text(p, '.wk-focus h2'), 'Deadlift');
+  assert.ok(await p.evaluate(() => scrollY) > 40, 'it scrolled');
+});
+
+journey('turning the phone keeps the equipment in its gap', async (open) => {
+  const p = await open('#/gym');
+  const gap = () => p.evaluate(() => {
+    const at = (s) => document.querySelector(s).getBoundingClientRect().top;
+    return Math.abs(at('.stage') - at('.wk-hud')) < 2 || [at('.stage'), at('.wk-hud'), document.body.style.getPropertyValue('--wk-y')];
+  });
+  assert.equal(await gap(), true);
+  await p.type(F('k-0-0'), '80');
+  // The safe area at the top goes when a phone is turned; headless browsers have none, so stand in for it.
+  await p.evaluate(() => document.documentElement.style.setProperty('--sat', '59px'));
+  for (const [width, height] of [[874, 402], [402, 874]]) {
+    await p.emulate({ width, height });
+    await p.waitFor((h) => innerHeight === h, { args: [height] });
+    await p.settle();
+    assert.equal(await gap(), true, `${width}`);
+    await p.evaluate(() => document.documentElement.style.setProperty('--sat', '0px'));
+    assert.equal((await rows(p, GYM))[0].k, '80');
+  }
+});
+
+journey('losing the 3D context in the middle of a set changes nothing', async (open) => {
+  const p = await open('#/home', { at: WED });
+  await p.waitFor('.stage canvas');
+  await p.tap(act('start'));
+  await state(p, 'hold');
+  await p.evaluate(() => { window.gpu = document.querySelector('.stage canvas').getContext('webgl2').getExtension('WEBGL_lose_context'); gpu.loseContext(); });
+  await p.advanceClock(41000);
+  await state(p, 'rest');
+  assert.match(await text(p, '.wk-timer .t-time'), /0:\d\d/);
+  await p.tap('.wk-timer .t-end');
+  await wait(480);
+  await p.tap(F('log-only'));
+  assert.deepEqual((await rows(p, HOME)).map((r) => r.ok), [true, true, false]);
+  await p.evaluate(() => gpu.restoreContext());
+  await wait(300);
+  await p.tap(F('next'));
+  await heading(p, 'Dead bug');
+});
+
+journey('the timer is in one place at a time', async (open) => {
+  const p = await open('#/gym');
+  const where = () => p.evaluate(() => [!document.querySelector('.wk-timer')?.hidden && !!document.querySelector('.wk-timer .tdock'), !document.getElementById('dock').hidden]);
+  await p.tap(act('log'));
+  assert.deepEqual(await where(), [true, false]);
+  await p.goto(`${server.url}#/gym/0`); // another workout
+  await p.waitFor(() => /Upper body A/.test(document.querySelector('h1').innerText));
+  assert.deepEqual(await where(), [false, true]);
+  await p.tap('.dock .t-info');
+  await p.waitFor(() => /Lower body B/.test(document.querySelector('h1').innerText));
+  assert.deepEqual(await where(), [true, false]);
+  await p.tap('.nav [data-tab="body"]');
+  await p.waitFor('.view-body h1');
+  assert.deepEqual(await where(), [false, true]);
+  await p.tap('.dock .t-end');
+  await p.tap('.nav [data-tab="gym"]');
+  await p.waitFor('.wk-focus h2');
+  assert.deepEqual(await where(), [false, false]);
+});
+
+journey('a reload late in a stretch does not say swap again', async (open) => {
+  const p = await open('#/home/6', { at: SUN });
+  await p.tap(F('ex-2'));
+  await p.tap(act('start'));
+  await p.advanceClock(42000);
+  await p.reload();
+  await p.waitFor('.wk-timer .tdock');
+  assert.match(await text(p, '.wk-timer'), /Second side/);
+});
+
+journey('midnight: a workout under way keeps its day, its timers and what was typed', async (open) => {
+  const p = await open('#/gym', { at: '2026-12-24T23:50:00', data: emptyData() });
+  await p.type(F('k-0-0'), '60');
+  await p.tap(act('log'));
+  await p.type(F('k-0-1'), '62.5');
+  await p.advanceClock(15 * 60000); // 00:05, after a moment locked
+  await p.waitFor('.wk-day.past');
+  assert.match(await text(p, '.wk-note'), /Still on Thursday/);
+  assert.equal(await value(p, F('k-0-1')), '62.5');
+  await p.tap(act('log'));
+  let D = await saved(p);
+  assert.deepEqual([Object.keys(D.logs), D.logs['2026-12-24_3'].ex[0].rows.map((r) => r.ok), D.timer.kind], [['2026-12-24_3'], [true, true, false], 'rest']);
+  await p.tap('.nav [data-tab="overview"]');
+  await p.waitFor('.view-overview h1');
+  await p.tap('.nav [data-tab="gym"]');
+  await p.waitFor(() => /Upper body B/.test(document.querySelector('h1').innerText));
+  await p.advanceClock(8 * 3600000);
+  await p.tap('.nav [data-tab="overview"]');
+  await p.waitFor('.view-overview h1');
+  await p.tap('.nav [data-tab="gym"]');
+  await p.waitFor(() => /Lower body B/.test(document.querySelector('h1').innerText));
+});
+
+journey('midnight: Sunday into Monday, and a workout that was only open', async (open) => {
+  const p = await open('#/home/6', { at: '2026-12-27T23:55:00', data: emptyData() });
+  await p.tap(act('log'));
+  await p.advanceClock(10 * 60000);
+  await p.waitFor('.wk-day.past');
+  await press(p, 'log');
+  const D = await saved(p);
+  assert.deepEqual([Object.keys(D.logs), D.logs['2026-12-27_6'].ex[0].rows.map((r) => r.ok)], [['2026-12-27_6'], [true, true]]);
+  const q = await open('#/gym/0', { at: '2026-12-21T23:58:00', data: emptyData() });
+  await q.setClock('2026-12-22T00:03:00'); // the screen stayed on
+  await q.type(F('k-0-0'), '60');
+  await q.tap(act('log'));
+  assert.deepEqual(Object.keys((await saved(q)).logs), ['2026-12-22_0']);
+  await state(q, 'rest');
+});
+
+journey('Gym and Home open what was started today, then the plan, then the next due', async (open) => {
+  const one = (date, pid) => ({ [`${date}_${pid}`]: { ...workout(date, pid, { ticks: 1 }), started: new Date(`${date}T09:00:00`).getTime() } });
+  const all = Object.assign({}, ...[0, 1, 2, 3, 4, 5].map((i) => one(`2026-12-${21 + i}`, i)));
+  for (const [at, logs, gym, home] of [
+    ['2026-12-22', {}, 1, 2], ['2026-12-22', one('2026-12-22', 4), 4, 2], ['2026-12-23', one('2026-12-21', 3), 4, 2],
+    ['2026-12-27', {}, 0, 6], ['2026-12-26', all, 0, 5],
+  ]) {
+    const p = await open('#/gym', { at: `${at}T20:00:00`, data: { ...emptyData(), logs } });
+    const title = (pid) => p.waitFor((t) => document.querySelector('h1').innerText.includes(t), { args: [WORKOUTS[pid].title] });
+    await title(gym);
+    await p.tap('.nav [data-tab="home"]');
+    await title(home);
+  }
 });
 
 /* Everywhere */

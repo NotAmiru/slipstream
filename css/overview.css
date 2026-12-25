@@ -73,7 +73,7 @@ body[data-tab="overview"] { --bar-top: calc(var(--sat) + 80px); }
 /* Phones on their side: today on the left, the bar on the right */
 @media (max-width: 999px) and (min-width: 640px) and (max-height: 500px) {
   body[data-tab="overview"].has-stage { --stage-h: calc(100svh - var(--nav-h) - var(--sab)); }
-  body[data-tab="overview"] { --bar-top: calc(var(--sat) + 48px); } body[data-tab="overview"] .stage { left: 47%; }
+  body[data-tab="overview"] { --bar-top: calc(var(--sat) + 48px); } body[data-tab="overview"] .stage { left: 47%; } .stage::before { background: radial-gradient(68% 58% at 50% 46%, color-mix(in srgb, var(--stage-glow, var(--ink)) 26%, transparent), transparent 72%); }
   .view-overview .stage-space { display: none; }
   .ov-when { grid-column: 2; grid-row: 1; margin: 0; } .ov-head { grid-template-columns: auto 1fr auto; }
   .ov-today { width: 50%; margin: 0; min-height: calc(var(--stage-h) - var(--sat) - 14px); padding: 52px 0 12px; display: flex; flex-direction: column; justify-content: flex-end; }

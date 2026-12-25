@@ -241,7 +241,7 @@ function exercise(root, name, ctx) {
   ctx.stage.show(model, params, { kind, size: 'half' });
   // The plates on the stage, in words.
   const plates = h('p', { class: 'ex-plates' });
-  if (model === 'barbell' && kg > 20 && !/trap bar/i.test(name)) import('../stage/stage.js').then(({ platesFor }) => {
+  if (model === 'barbell' && kg > 20 && !/trap bar/i.test(name)) import('../plates.js').then(({ platesFor }) => {
     const { perSide, remainder } = platesFor(kg);
     if (!remainder && perSide.length) plates.textContent = `${perSide.map(p => tidy(p)).join(' + ')} kg each side of a 20 kg bar`;
   }).catch(() => {});

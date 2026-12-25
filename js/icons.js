@@ -1,11 +1,12 @@
-// Original line icons on a 24 grid. icon(name) returns an SVG element, hidden from assistive tech.
+// Original icons on a 24 grid: solid shapes for the six places, lines for actions. icon(name) returns an SVG element, hidden from assistive tech.
+const solid = d => `<path fill="currentColor" stroke="none" fill-rule="evenodd" d="${d}"/>`;
 const P = {
-  overview: '<path d="M4 13h6V4H4zM14 20h6v-9h-6zM4 20h6v-3H4zM14 7h6V4h-6z"/>',
-  gym: '<path d="M2.5 12h2M19.5 12h2M7.5 12h9M4.5 9v6M7.5 6.5v11M16.5 6.5v11M19.5 9v6"/>',
-  home: '<path d="M4 11.2 12 4.5l8 6.7V20h-5.5v-5.5h-5V20H4z"/>',
-  food: '<path d="M7 3.5v17M4 3.5V8a3 3 0 0 0 6 0V3.5M17 20.5V3.5c-2.4 1.2-3.6 4.2-3.6 9H17"/>',
-  body: '<path d="M4.5 4.5h15v15h-15z"/><path d="M8 10.2a5.4 5.4 0 0 1 8 0l-2.4 2h-3.2zM12 9.6l1.2-1.6"/>',
-  history: '<path d="M4.2 9.5A8.2 8.2 0 1 1 4 13.6M4 5v4.6h4.6M12 8v4.6l3 1.8"/>',
+  overview: solid('M3 3h8.4v18H3zM13.6 3H21v7.4h-7.4zM13.6 12.6H21V21h-7.4z'),
+  gym: solid('M5.6 5h3.3v5.7h6.2V5h3.3v14h-3.3v-5.7H8.9V19H5.6zM1.6 8h2.7v8H1.6zM19.7 8h2.7v8h-2.7z'),
+  home: solid('M12 2.2 22 10.8l-2 2.3-.7-.6V21h-5.6v-6.2h-3.4V21H4.7v-8.5l-.7.6-2-2.3z'),
+  food: solid('M4 2.5h2v5h1.3v-5h2v5h1.3v-5h2v6.2c0 1.7-1 3-2.7 3.5V21.5H6.7v-9.3C5 11.7 4 10.4 4 8.7zM20.5 2.5v19h-3.2v-6.3h-2.5c0-6 1.7-11.2 5.7-12.7z'),
+  body: solid('M12 1.8a2.9 2.9 0 1 1 0 5.8 2.9 2.9 0 0 1 0-5.8zM4.6 8.8h14.8v3h-3.7v10.4h-3V16.4h-1.4v5.8h-3V11.8H4.6z'),
+  history: solid('M12 2.5a9.5 9.5 0 1 1 0 19 9.5 9.5 0 0 1 0-19zm-1.4 4v6.3l4.5 2.8 1.5-2.4-3.2-2V6.5z'),
   check: '<path d="m5 12.6 4.6 4.6L19.4 7"/>',
   plus: '<path d="M12 5v14M5 12h14"/>', minus: '<path d="M5 12h14"/>',
   close: '<path d="m6 6 12 12M18 6 6 18"/>',
@@ -34,12 +35,12 @@ const P = {
   upload: '<path d="M12 15.5v-11M7.5 8.7 12 4.2l4.5 4.5M4.5 19.5h15"/>',
   copy: '<path d="M8.5 8.5h11v11h-11zM15.5 8.5v-4h-11v11h4"/>',
   sliders: '<path d="M4 7.5h9M17.5 7.5H20M4 16.5h2.5M11 16.5h9"/><circle cx="15.2" cy="7.5" r="2.2"/><circle cx="8.8" cy="16.5" r="2.2"/>',
-  streak: '<path d="M12 3.5c.6 3.6 5.5 5.2 5.5 10.2a5.5 5.5 0 0 1-11 0c0-2 .9-3.4 2.2-4.6.2 1.6.8 2.4 1.7 2.8C10 8.600 10.500 5.800 12 3.500z"/>',
-  warn: '<path d="M12 4 21 19.500H3zM12 10v4.500M12 16.900v.200"/>',
-  trophy: '<path d="M8 4.500h8V11a4 4 0 0 1-8 0zM8 6.500H4.500c0 3 1.200 4.500 3.700 4.700M16 6.500h3.500c0 3-1.200 4.500-3.700 4.700M12 15v3M8.500 19.500h7"/>',
-  clock: '<circle cx="12" cy="12" r="8.300"/><path d="M12 7.300V12l3.200 2"/>',
-  more: '<path d="M5.500 12h.010M12 12h.010M18.500 12h.010" stroke-width="3"/>',
-  offline: '<path d="M4 4l16 16M8.600 15.200a4.800 4.800 0 0 1 6.800 0M5.500 12a9.200 9.200 0 0 1 4-2.300M14 9.600a9.200 9.200 0 0 1 4.500 2.400M12 18.600v.100"/>'
+  streak: '<path d="M12 3.5c.6 3.6 5.5 5.2 5.5 10.2a5.5 5.5 0 0 1-11 0c0-2 .9-3.4 2.2-4.6.2 1.6.8 2.4 1.7 2.8C10 8.6 10.5 5.8 12 3.5z"/>',
+  warn: '<path d="M12 4 21 19.5H3zM12 10v4.5M12 16.9v.2"/>',
+  trophy: '<path d="M8 4.5h8V11a4 4 0 0 1-8 0zM8 6.5H4.5c0 3 1.2 4.5 3.7 4.7M16 6.5h3.5c0 3-1.2 4.5-3.7 4.7M12 15v3M8.5 19.5h7"/>',
+  clock: '<circle cx="12" cy="12" r="8.300"/><path d="M12 7.3V12l3.2 2"/>',
+  more: '<path d="M5.5 12h.01M12 12h.01M18.5 12h.01" stroke-width="3"/>',
+  offline: '<path d="M4 4l16 16M8.6 15.2a4.8 4.8 0 0 1 6.8 0M5.5 12a9.2 9.2 0 0 1 4-2.3M14 9.6a9.2 9.2 0 0 1 4.5 2.4M12 18.6v.1"/>'
 };
 export const iconNames = Object.keys(P);
 export function icon(name, size = 22) {

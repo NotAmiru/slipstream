@@ -38,5 +38,5 @@ Text over the stage goes in `.thru` so the equipment can still be spun.
 
 `week {days:[{kind,done,today} x7]}` · `barbell {kg}` · `dumbbell {kg}` · `stack {kg,step,max}` · `mat {progress 0..1}` ·
 `ring {fraction 0..1, kind}` · `bar {}` · `trophy {kind}`.
-`platesFor(kg, {bar=20, available})` -> `{perSide:[25,...], bar, remainder}` is a named export of `js/stage/stage.js`.
+`platesFor(kg, {bar=20, available})` -> `{perSide:[25,...], bar, remainder}` lives in `js/plates.js`, separate from the 3D code.
 `ctx.stage` accepts calls at any time and shows flat artwork if 3D is unavailable, so views never need to check.
