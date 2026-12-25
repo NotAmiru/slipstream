@@ -1,0 +1,8 @@
+# Never publish personal records
+setform-backup*
+*backup*.json
+*.local.*
+.env*
+node_modules/
+*.log
+screenshots/
