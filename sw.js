@@ -1,6 +1,6 @@
 /* Setform service worker: a versioned, offline-first app shell.
    VERSION is written by `node tests/stamp.mjs`. Run it after changing any shell file. */
-const VERSION = '47b38136ce3e';
+const VERSION = 'd5652516aa23';
 
 const FILES = [
   'index.html',
@@ -46,12 +46,13 @@ const INDEX = new URL('index.html', SCOPE).href;
 
 self.addEventListener('install', (event) => {
   event.waitUntil((async () => {
+    const existed = await caches.has(CACHE);
     const cache = await caches.open(CACHE);
     try {
       // addAll is all-or-nothing: one missing file fails the install and the old version stays.
       await cache.addAll(FILES.map((f) => new Request(new URL(f, SCOPE), { cache: 'reload' })));
     } catch (error) {
-      await caches.delete(CACHE);
+      if (!existed) await caches.delete(CACHE); // never one the current worker is using
       throw error;
     }
   })());

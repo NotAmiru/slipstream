@@ -156,11 +156,12 @@ function paintWorkouts(el, past, ctx, changed) {
   async function remove(w) {
     const { store } = ctx;
     if (!await confirmDialog('Delete this workout?', `${w.title} on ${fmt(w.date, 'long')}, with ${plural(w.done, 'logged set')}. Totals, records and suggestions will change to match.`, { yes: 'Delete', danger: true })) return;
-    const saved = store.data.logs[w.key];
+    let saved = store.data.logs[w.key];
     if (!saved) return;
     const at = past.findIndex(x => x.key === w.key);
     const next = (past[at + 1] ?? past[at - 1])?.key;
     store.update(D => {
+      saved = D.logs[w.key] ?? saved; // with anything another tab has just added
       delete D.logs[w.key];
       if (D.timer?.key === w.key) D.timer = null;
     });

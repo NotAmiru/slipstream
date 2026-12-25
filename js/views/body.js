@@ -79,7 +79,8 @@ export function render(root, params, ctx) {
       paint(); toast('Undone');
     } });
   }
-  const snapshot = (...dates) => Object.fromEntries(dates.map(d => [d, structuredClone(own(store.data.body, d))]));
+  /** Taken inside store.update, where anything another tab saved has already been picked up. */
+  const snapshot = (D, ...dates) => Object.fromEntries(dates.map(d => [d, structuredClone(own(D.body, d))]));
 
   // ---- Add a check-in ----
   // Old versions may have kept something else in the draft, so read only what fits and leave the rest alone.
@@ -110,8 +111,8 @@ export function render(root, params, ctx) {
       busy = false;
       if (!yes || !root.isConnected) return;
     }
-    const before = snapshot(v.date);
-    store.update(D => { D.body[v.date] = merge(own(D.body, v.date) ?? {}, v); dropDraft(D); });
+    let before;
+    store.update(D => { before = snapshot(D, v.date); D.body[v.date] = merge(own(D.body, v.date) ?? {}, v); dropDraft(D); });
     form.set({ date: ctx.today(), k: '', fat: '' });
     note.hidden = true;
     document.activeElement?.blur?.();
@@ -150,8 +151,9 @@ export function render(root, params, ctx) {
         busy = false;
         if (!yes) return;
       }
-      const before = snapshot(date, v.date);
+      let before;
       store.update(D => {
+        before = snapshot(D, date, v.date);
         const from = own(D.body, date) ?? {};
         if (v.date === date) D.body[date] = { ...from, k: v.k, fat: v.fat };
         else {
@@ -180,9 +182,10 @@ export function render(root, params, ctx) {
     if (!isObj(entry)) return;
     const what = ['k', 'fat'].filter(key => has(entry[key])).map(key => show(entry[key], key)).join(' and ');
     if (!await confirmDialog('Delete this check-in?', `${fmt(date, 'long')}${what ? `: ${what}` : ''}.`, { yes: 'Delete', danger: true })) return;
-    const before = snapshot(date), next = entries(store.data).map(([d]) => d);
+    let before;
+    const next = entries(store.data).map(([d]) => d);
     const i = next.indexOf(date);
-    store.update(D => { delete D.body[date]; dropEdit(D, date); });
+    store.update(D => { before = snapshot(D, date); delete D.body[date]; dropEdit(D, date); });
     paint();
     focusRow(next[i + 1] ?? next[i - 1]);
     undoable(`Deleted ${shortDate(date, 'short')}`, before);
@@ -223,7 +226,11 @@ export function render(root, params, ctx) {
       all.length > limit && btn(`Show ${Math.min(PAGE, all.length - limit)} more`, { class: 'wide more', onclick: () => { const at = limit; limit += PAGE; paintList(at); } }));
     if (focusAt) list.querySelectorAll('.checkin')[focusAt]?.querySelector('button').focus({ preventScroll: true });
   }
-  const paint = () => { if (root.isConnected) { paintTrend(); paintList(); } };
+  const paint = () => {
+    if (root.isConnected) { paintTrend(); paintList(); }
+    // Another tab's save can replace this screen while a dialog or an undo is still open over it.
+    else if (/^#\/body\b/.test(location.hash)) ctx.refresh();
+  };
 
   // ---- Height and date of birth ----
   function profile() {

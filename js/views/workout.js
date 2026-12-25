@@ -1,9 +1,9 @@
 // Gym and Home: log a workout set by set.
 import { h, icon, btn, clear, sheet, toast, confirmDialog, extLink, announce, kindTag, plural, reducedMotion, num } from '../ui.js';
-import { fmt, isDate, todayStr, weekDays } from '../dates.js';
+import { addDays, fmt, isDate, weekDays } from '../dates.js';
 import { WORKOUTS, exerciseInfo, videoUrl } from '../programme.js';
 import {
-  addSet, buildLog, getLog, landing, logKey, monthBests, progress, removeSet, suggest, swapExercise, swapOptions, trained
+  addSet, buildLog, getLog, landing, logKey, monthBests, progress, removeSet, suggest, swapExercise, swapOptions, trained, underWay
 } from '../training.js';
 import { cancelTimer, clock, complete, getTimer, nextUp, onTimer, settle, startHold, startRest, unlockAudio } from '../timer.js';
 
@@ -43,31 +43,42 @@ function check(field, text, time) {
 }
 
 export function render(root, params, ctx) {
-  const { store } = ctx, kind = params.tab === 'home' ? 'home' : 'gym', today = ctx.today(), week = weekDays(today);
+  const { store } = ctx, kind = params.tab === 'home' ? 'home' : 'gym', before = addDays(ctx.today(), -1);
+  let today = ctx.today(), week = weekDays(today);
 
   // Which workout and which day. Anything out of range falls back to the usual landing workout today.
   const asked = /^\d$/.test(params[0] ?? '') && WORKOUTS[params[0]]?.kind === kind ? Number(params[0]) : null;
   const askedDate = params.query.get('date');
-  const date = isDate(askedDate) && askedDate >= week[0] && askedDate <= today ? askedDate : today;
-  const pid = asked ?? landing(store.data, kind, today).pid;
-  if ((params[0] && asked === null) || (askedDate && date !== askedDate)) history.replaceState(null, '', hashFor(kind, pid, date, today));
-  const W = WORKOUTS[pid], key = logKey(date, pid), isToday = date === today;
+  // A workout still going at midnight stays on the day it was started, even from Sunday into Monday.
+  const goingOn = id => underWay(getLog(store.data, before, id), before);
+  const late = askedDate ? null : asked !== null ? (goingOn(asked) ? asked : null)
+    : getLog(store.data, today, landing(store.data, kind, today).pid) ? null
+      : WORKOUTS.find(w => w.kind === kind && goingOn(w.id) && !complete(getLog(store.data, before, w.id)))?.id ?? null;
+  const pid = asked ?? late ?? landing(store.data, kind, today).pid;
+  const allowed = isDate(askedDate) && askedDate <= today && (askedDate >= week[0] || (askedDate === before && goingOn(pid)));
+  let date = late !== null ? before : allowed ? askedDate : today;
+  if ((params[0] && asked === null) || late !== null || (askedDate && (date !== askedDate || date === today))) history.replaceState(null, '', hashFor(kind, pid, date, today));
+  const W = WORKOUTS[pid], isToday = date === today;
+  let key = logKey(date, pid);
 
   let draft = buildLog(store.data, date, pid), own = false, advanceT = 0, lastTap = { id: '', t: 0 }, dismissToast = null;
   const inherited = new Set(); // weights copied down from an earlier set, so still free to change
   const notesOpen = new Map();
   const log = () => getLog(store.data, date, pid) ?? draft;
   // A workout started late in the evening keeps its timers after midnight.
-  const live = () => {
-    if (date === ctx.today()) return true;
-    const at = getLog(store.data, date, pid)?.started;
-    return !!at && todayStr(at) === date && Date.now() - at < 5 * 3600e3;
-  };
+  const live = () => date === ctx.today() || underWay(getLog(store.data, date, pid), date);
+  /** Left open past midnight with nothing entered: the workout belongs to the new day. */
+  function newDay() {
+    if (!isToday || date === ctx.today() || getLog(store.data, date, pid)) return;
+    today = date = draft.date = ctx.today(); week = weekDays(today); key = logKey(date, pid);
+    paintDay(); paintNotes(); paintSwitch();
+  }
   let open = nextUp(log())?.ex ?? null;
 
   /** Every change goes through here. The first one is what saves the workout. */
   function change(fn) {
     let out;
+    newDay();
     own = true;
     try {
       store.update(D => {
@@ -89,15 +100,19 @@ export function render(root, params, ctx) {
   const warm = h('details', { class: 'warm' }, h('summary', null, icon('timer', 20), h('b', null, 'Warm-up'), h('span', { class: 'warm-line' }, W.warmup), icon('down', 20)),
     h('p', null, W.warmup));
 
+  const dayBtn = h('button', { type: 'button', class: `wk-day${isToday ? '' : ' past'}`, 'data-f': 'day', 'aria-haspopup': 'dialog', onclick: pickDay });
+  function paintDay() {
+    dayBtn.setAttribute('aria-label', `Logging to ${isToday ? 'today, ' : ''}${fmt(date, 'long')}. Change day`);
+    clear(dayBtn, icon('calendar', 20), h('span', null, isToday ? 'Today' : fmt(date, 'weekday'), h('small', null, fmt(date, 'dm'))), icon('down', 18));
+  }
+  paintDay();
+
   const planned = week[(Array.isArray(store.data.plan) ? store.data.plan : []).indexOf(pid)];
   const due = isToday && planned > today && !week.some(d => trained(getLog(store.data, d, pid)));
   root.append(
     h('header', { class: 'wk-head', 'data-kind': kind },
       h('div', { class: 'wk-title' }, h('h1', { tabindex: '-1' }, W.title), h('p', { class: 'meta' }, W.focus)),
-      h('div', { class: 'wk-when' }, kindTag(kind), h('button', {
-        type: 'button', class: `wk-day${isToday ? '' : ' past'}`, 'data-f': 'day', 'aria-haspopup': 'dialog',
-        'aria-label': `Logging to ${isToday ? 'today, ' : ''}${fmt(date, 'long')}. Change day`, onclick: pickDay
-      }, icon('calendar', 20), h('span', null, isToday ? 'Today' : fmt(date, 'weekday'), h('small', null, fmt(date, 'dm'))), icon('down', 18))),
+      h('div', { class: 'wk-when' }, kindTag(kind), dayBtn),
       h('div', { class: 'wk-prog' }, bar, count)),
     switcher, notes,
     h('div', { class: 'wk-grid', 'data-kind': kind }, h('div', { class: 'wk-list' }, warm, list), panel),
@@ -117,8 +132,8 @@ export function render(root, params, ctx) {
     const p = other && progress(getLog(store.data, other, pid), pid);
     clear(notes,
       !isToday && h('div', { class: 'wk-note past' }, icon('calendar', 22),
-        h('p', null, h('b', null, `Logging to ${fmt(date, 'weekday')}`), 'No timers for past days.'),
-        h('a', { class: 'btn small solid', href: hashFor(kind, pid, today, today) }, 'Use today')),
+        h('p', null, h('b', null, `Logging to ${fmt(date, 'weekday')}`), live() ? 'You started before midnight.' : 'No timers for past days.'),
+        h('a', { class: 'btn small solid', href: `#/${kind}/${pid}?date=${today}` }, 'Use today')),
       due && h('div', { class: 'wk-note' }, icon('calendar', 22), h('p', null, `Due ${fmt(planned, 'weekday')}. Start early and it logs to today.`)),
       other && h('div', { class: 'wk-note' }, icon('history', 22),
         h('p', null, `${p.done} of ${p.total} sets logged on ${fmt(other, 'weekday')}.`),
@@ -246,7 +261,13 @@ export function render(root, params, ctx) {
       h('span', { class: 'set-n num', 'aria-hidden': 'true' }, s + 1), k, r,
       e.time && live() && (!row.ok ? h('button', {
         type: 'button', class: `hold${holding ? ' stop' : ''}`, 'data-f': `start-${i}-${s}`, 'aria-label': `${holding ? 'Stop' : side2 ? 'Start side 2' : sides === 2 ? 'Start side 1' : 'Start'}, set ${s + 1}, ${e.n}`,
-        onclick: () => (holding ? cancelTimer({ kind: 'hold', key, ex: i, set: s }) : begin(i, s, r, side2 ? 2 : 1, sides, fail))
+        onclick: () => {
+          // The second tap of a double tap must not stop what the first one started.
+          const id = `hold ${i}.${s}`, now = performance.now();
+          if (lastTap.id === id && now - lastTap.t < DOUBLE_TAP) return;
+          lastTap = { id, t: now };
+          if (holding) cancelTimer({ kind: 'hold', key, ex: i, set: s }); else begin(i, s, r, side2 ? 2 : 1, sides, fail);
+        }
       }, icon(holding ? 'close' : 'play', 18), h('span', null, holding ? 'Stop' : side2 ? 'Side 2' : sides === 2 ? 'Side 1' : 'Start')) : h('span')),
       h('button', {
         type: 'button', class: 'tick', 'data-f': `tick-${i}-${s}`, 'aria-pressed': String(row.ok === true), 'aria-label': `Set ${s + 1} done, ${e.n}`,
@@ -263,7 +284,7 @@ export function render(root, params, ctx) {
     // A logged set keeps its last good number; an open one may be blank for now.
     if (c.error && (ok || !c.blank)) return fail(box, c.error);
     fail(box, '');
-    const text = c.blank ? '' : box.value.trim().replace(',', '.'), filled = [];
+    const text = c.blank ? '' : ok ? tidy(box.value) : box.value.trim().replace(',', '.'), filled = [];
     change(L => {
       const rows = L.ex[i]?.rows;
       if (!rows?.[s]) return;
@@ -283,6 +304,7 @@ export function render(root, params, ctx) {
     const find = f => root.querySelector(`[data-f="${f}"]`);
     if (ev.key === 'Enter') {
       ev.preventDefault();
+      if (ev.repeat) return; // holding the key down must not tick set after set
       if (field === 'k') return find(`r-${i}-${s}`)?.focus();
       if (!log().ex[i].rows[s].ok) find(`tick-${i}-${s}`)?.click();
       if (log().ex[i].rows[s].ok) find(`${weighted ? 'k' : 'r'}-${i}-${s + 1}`)?.focus();
@@ -298,7 +320,6 @@ export function render(root, params, ctx) {
   function tick(i, s, k, r, fail) {
     const id = `${i}.${s}`, now = performance.now();
     if (now - lastTap.t < DOUBLE_TAP && (lastTap.id === id || lastTap.id === 'moved')) return;
-    lastTap = { id, t: now };
     clearTimeout(advanceT);
     const was = log().ex[i].rows[s].ok === true;
     if (!was) {
@@ -308,6 +329,7 @@ export function render(root, params, ctx) {
         if (c?.error) { fail(box, c.error, true); return; }
       }
     }
+    lastTap = { id, t: now };
     dismissToast?.(); dismissToast = null;
     const values = was ? null : { k: k ? tidy(k.value) : '', r: tidy(r.value) };
     const done = change(L => {
@@ -368,7 +390,8 @@ export function render(root, params, ctx) {
     cancelTimer({ kind: 'hold', key, ex: i, set: s });
     if (complete(log())) cancelTimer({ key });
     repaint([i]);
-    if (gone.ok) dismissToast = toast(`Set ${s + 1} removed`, { action: 'Undo', onAction: () => { change(L => { L.ex[i].rows.splice(s, 0, gone); }); repaint([i]); } });
+    if (document.activeElement === document.body) focus(`add-${i}`); // the button is off at one set
+    if (gone.ok) dismissToast = toast(`Set ${s + 1} removed`, { action: 'Undo', onAction: () => { change(L => { L.ex[i].rows.splice(s, 0, gone); }); if (reopened()) return; repaint([i]); } });
     else announce(`${plural(log().ex[i].rows.length, 'set')} now`);
   }
 
@@ -385,8 +408,9 @@ export function render(root, params, ctx) {
     })));
   }
   async function swapTo(i, name) {
-    const before = structuredClone(log().ex[i]), n = before.rows.filter(r => r.ok).length;
-    if (n && !await confirmDialog('Replace logged sets?', `You have logged ${plural(n, 'set')} of ${base(before.n)} here. Swapping to ${base(name)} clears ${n === 1 ? 'it' : 'them'}.`, { yes: 'Swap and clear', no: 'Keep sets', danger: true })) return;
+    const was = log().ex[i], n = was.rows.filter(r => r.ok).length;
+    if (n && !await confirmDialog('Replace logged sets?', `You have logged ${plural(n, 'set')} of ${base(was.n)} here. Swapping to ${base(name)} clears ${n === 1 ? 'it' : 'them'}.`, { yes: 'Swap and clear', no: 'Keep sets', danger: true })) return;
+    const old = structuredClone(log().ex[i]); // a hold may have ticked a set while the question was up
     if (!root.isConnected || !change((L, D) => swapExercise(D, L, i, name))) return;
     for (const id of [...inherited]) if (id.startsWith(`${i}.`)) inherited.delete(id);
     cancelTimer({ kind: 'hold', key, ex: i });
@@ -394,7 +418,7 @@ export function render(root, params, ctx) {
     focus(`swap-${i}`);
     dismissToast = toast(`Swapped to ${base(name)}`, { action: 'Undo', onAction: () => {
       cancelTimer({ kind: 'hold', key, ex: i });
-      change(L => { L.ex[i] = before; }); repaint();
+      change(L => { L.ex[i] = old; }); if (reopened()) return; repaint();
     } });
   }
 
@@ -412,18 +436,20 @@ export function render(root, params, ctx) {
     dismissToast = toast('Workout cleared', { action: 'Undo', onAction: () => {
       cancelTimer({ key });
       own = true; store.update(D => { D.logs[key] = before; }); own = false;
-      restart();
+      if (!reopened()) restart();
     } });
   }
+  /** Undo can be pressed after moving on, when this workout may be open again in a newer view. */
+  function reopened() { if (root.isConnected) return false; ctx.refresh(); return true; }
   function restart() {
     draft = buildLog(store.data, date, pid); inherited.clear();
     open = nextUp(log())?.ex ?? null; repaint();
   }
 
   function pickDay() {
-    const s = sheet('Which day was this?', h('ul', { class: 'swaps days' }, week.filter(d => d <= today).reverse().map(d => {
+    const s = sheet('Which day was this?', h('ul', { class: 'swaps days' }, [...new Set([date, ...week])].sort().filter(d => d <= today).reverse().map(d => {
       const L = getLog(store.data, d, pid), p = L && progress(L, pid);
-      return h('li', null, h('button', { type: 'button', 'aria-current': d === date ? 'true' : null, onclick: () => { s.close(); if (d !== date) ctx.go(hashFor(kind, pid, d, today)); } },
+      return h('li', null, h('button', { type: 'button', 'aria-current': d === date ? 'true' : null, onclick: () => { s.close(); if (d !== date) ctx.go(`#/${kind}/${pid}?date=${d}`); } },
         h('span', null, h('b', null, d === today ? 'Today' : fmt(d, 'weekday')), h('small', null, `${fmt(d, 'dm')}${p?.done ? ` · ${p.done} of ${p.total} sets logged` : ''}`)),
         d === date ? h('span', { class: 'now' }, icon('check', 20), 'Selected') : icon('right', 20)));
     })));

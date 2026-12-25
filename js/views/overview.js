@@ -19,7 +19,10 @@ export function render(root, params, ctx) {
       h('a', { class: 'btn ov-edit small', href: '#/plan' }, icon('sliders', 20), 'Edit plan')),
     todayCard(D, today), weekCard(D, today), weeksCard(D, today), weightCard(D), bestsCard(D, today), mealCard(D, today) ?? '');
   // A hold can finish, or another tab can save, while this screen is open.
-  return ctx.store.subscribe(() => ctx.refresh());
+  // Rest timers save too; redrawing for those would only lose the reader's place.
+  const state = () => JSON.stringify({ ...ctx.store.data, timer: null });
+  let drawn = state();
+  return ctx.store.subscribe(() => { const now = state(); if (now !== drawn) { drawn = now; ctx.refresh(); } });
 }
 
 /** Whatever was started today, unfinished work first; otherwise the plan. */

@@ -45,9 +45,10 @@ async function render(navigated) {
     view = await VIEWS[tab]();
     if (mine !== seq) return;
     runCleanup();
-    const root = h('div', { class: `view view-${tab}` });
+    const root = h('div', { class: `view view-${tab}` }), back = navigated ? null : focusKeeper();
     cleanup = view.render(root, params, ctx);
     clear(main, root);
+    back?.();
   } catch (err) {
     console.error(err);
     if (mine !== seq) return;
@@ -60,6 +61,19 @@ async function render(navigated) {
   if (navigated) { scrollTo(0, 0); if (shown) title?.focus({ preventScroll: true }); } else scrollTo(0, y);
   shown = location.hash;
 }
+/** Another tab can cause a refresh in the middle of a word, so put the cursor and the text back. */
+function focusKeeper() {
+  const a = document.activeElement;
+  if (!main.contains(a) || a === main) return null;
+  const i = [...main.querySelectorAll(a.localName)].indexOf(a);
+  const text = a.matches('input') && a.type === 'text' ? [a.value, a.selectionStart, a.selectionEnd] : null;
+  return () => {
+    const el = main.querySelectorAll(a.localName)[i];
+    if (!el || document.querySelector('dialog[open]')) return;
+    el.focus({ preventScroll: true });
+    if (text && el.type === 'text') { el.value = text[0]; el.setSelectionRange(text[1], text[2]); }
+  };
+}
 function runCleanup() { try { cleanup?.(); } catch (e) { console.error(e); } cleanup = null; }
 
 // ---- Banners: storage trouble, offline, update ready ----
@@ -69,16 +83,18 @@ export function banner(id, content) {
   clear(banners, [...notes.values()]);
 }
 const note = (kind, ico, text, ...acts) => h('div', { class: `banner ${kind}`, role: kind === 'error' ? 'alert' : null }, icon(ico, 20), h('p', null, text), acts);
-let lastState;
+let lastNote;
 function storageBanner() {
   const s = store.status;
-  if (s.state === lastState) return;
-  lastState = s.state;
+  if (s.message === lastNote) return;
+  lastNote = s.message;
   banner('storage', s.state === 'ok' ? null : note(s.state === 'recovered' ? 'info' : 'error', 'warn', s.message,
     h('a', { class: 'link', href: '#/plan/backup' }, 'Back up now')));
 }
 async function platform() {
-  const { initPwa } = await import('./pwa.js');
+  const { initPwa, isStandalone } = await import('./pwa.js');
+  // Asks the browser not to clear records when the device runs short of space.
+  if (isStandalone()) navigator.storage?.persist?.().catch(() => {});
   initPwa({
     onOffline: off => banner('offline', off ? note('info', 'offline', 'Offline. Logging still works and saves on this device.') : null),
     onUpdate: apply => banner('update', note('info', 'download', 'A new version is ready. Your records stay as they are.',

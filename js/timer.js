@@ -3,6 +3,7 @@
 import { store } from './store.js';
 import { todayStr } from './dates.js';
 import { WORKOUTS } from './programme.js';
+import { underWay } from './training.js';
 import { h, icon, clear, announce } from './ui.js';
 
 const OVER_MS = 8000; // how long "Rest over" stays up
@@ -32,10 +33,10 @@ export function nextUp(log, i = 0) {
   }
   return null;
 }
-/** Records when a workout was finished, for the time taken. Only when it was finished on its own day. */
+/** Records when a workout was finished, for the time taken. Not for one logged to an earlier day. */
 export function settle(log, key, at = Date.now()) {
   if (!complete(log)) delete log.ended;
-  else if (!log.ended && todayStr(at) === key.slice(0, 10)) log.ended = at;
+  else if (!log.ended && underWay(log, key.slice(0, 10), at)) log.ended = at;
 }
 export const workoutHash = (key) => {
   const date = key.slice(0, 10), pid = pidOf(key);
@@ -143,7 +144,11 @@ function sync() {
     // Only possible if the device clock was moved back.
     if (left > t.total * 1000 + 3000) { cancelTimer(); return; }
     const id = `${t.kind}${t.key}${t.ex}.${t.set}.${t.side}`;
-    if (seen?.id !== id) seen = { id, left, ten: false, half: 0 };
+    if (seen?.id !== id) {
+      // Reloading well into the second side must not say "swap" again.
+      const past = t.halfway && left < t.total * 500 - SWAP_MS;
+      seen = { id, left, ten: false, half: past ? 1 : 0 };
+    }
     if (t.kind === 'hold' && t.halfway && !seen.half && left <= t.total * 500) {
       seen.half = Date.now() + SWAP_MS;
       tones([740, 740]); buzz([200, 100, 200]); announce('Halfway. Swap sides.');

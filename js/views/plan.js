@@ -3,7 +3,7 @@ import { h, icon, btn, card, clear, sheet, toast, field, announce, plural } from
 import { WORKOUTS } from '../programme.js';
 import { fmt, weekDays, dayIndex } from '../dates.js';
 import { setDay, totals, trained } from '../training.js';
-import { exportText, fileName, readBackup } from '../backup.js';
+import { MAX_SIZE, exportText, fileName, readBackup } from '../backup.js';
 import { isStandalone, isIOS } from '../pwa.js';
 
 const TIPS = [
@@ -13,7 +13,6 @@ const TIPS = [
   ['Sets can use different weights.', 'Each one is remembered separately for next time.'],
   ['Sharp pain means stop.', 'Swap the exercise for one that feels fine.']
 ];
-const MAX_FILE = 5 * 1024 * 1024;
 const steps = (...items) => h('ol', { class: 'plan-steps' }, items.map(i => h('li', null, i)));
 
 export function render(root, params, ctx) {
@@ -102,7 +101,7 @@ function backupCard({ store, today }, sync) {
     const f = file.files[0];
     if (!f) return;
     fail('');
-    if (f.size > MAX_FILE) { file.value = ''; return fail('This file is larger than 5 MB, so it is unlikely to be a Setform backup. Nothing has changed.'); }
+    if (f.size > MAX_SIZE) { file.value = ''; return fail('This file is larger than 25 MB, so it is unlikely to be a Setform backup. Nothing has changed.'); }
     let text;
     try { text = await f.text(); } catch { return fail('This file could not be opened. Nothing has changed. Try choosing it again.'); } finally { file.value = ''; }
     const res = readBackup(text);
