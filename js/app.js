@@ -25,8 +25,47 @@ const route = () => {
 const ctx = {
   store, today: () => todayStr(),
   go(hash) { if (location.hash === hash) render(true); else location.hash = hash; },
-  refresh: () => render(false)
+  refresh: () => render(false),
+  /** The 3D stage. show(model, params, {kind, size}) with size 'hero' | 'half' | 'compact'; update(params) animates; hide(). */
+  stage: { show: showStage, update: params => stageNow && showStage(stageNow.model, params, stageNow), hide: () => { stageNow = null; layoutStage(); } }
 };
+
+// ---- 3D stage: one canvas for the whole app. It is decoration, so a failure falls back to flat artwork. ----
+const stageEl = document.getElementById('stage');
+let stage3d, stageNow = null, stageFailed = false;
+function layoutStage() {
+  document.body.classList.toggle('has-stage', !!stageNow);
+  stageEl.hidden = !stageNow;
+  if (!stageNow) { stage3d?.pause(); return; }
+  document.body.dataset.stage = stageNow.size;
+  stageEl.dataset.kind = stageNow.kind || '';
+}
+function showStage(model, params = {}, { kind, size = 'hero', immediate } = {}) {
+  stageNow = { model, params, kind, size };
+  layoutStage();
+  if (stage3d) { stage3d.resize(); stage3d.resume(); stage3d.show(model, params, { immediate }); } else if (stageFailed) flatStage();
+}
+async function flatStage() {
+  stageFailed = true; stage3d = null;
+  const { art } = await import('./art.js');
+  const t = document.createElement('template');
+  t.innerHTML = `<div class="stage-art">${art(stageNow?.kind === 'home' ? 'home' : 'gym')}</div>`;
+  stageEl.replaceChildren(t.content);
+}
+async function startStage() {
+  try {
+    const { createStage } = await import('./stage/stage.js');
+    const canvas = h('canvas', { 'aria-hidden': 'true' });
+    stageEl.replaceChildren(canvas);
+    const dark = matchMedia('(prefers-color-scheme: dark)');
+    stage3d = createStage(canvas, { onFail: flatStage });
+    if (!stage3d) return flatStage();
+    const theme = () => stage3d?.setTheme(dark.matches ? 'dark' : 'light');
+    theme(); dark.addEventListener('change', theme);
+    new ResizeObserver(() => stageNow && stage3d?.resize()).observe(stageEl);
+    if (stageNow) stage3d.show(stageNow.model, stageNow.params, { immediate: true }); else stage3d.pause();
+  } catch (e) { console.error(e); flatStage(); }
+}
 
 function buildNav() {
   nav.append(
@@ -45,9 +84,12 @@ async function render(navigated) {
     view = await VIEWS[tab]();
     if (mine !== seq) return;
     runCleanup();
-    const root = h('div', { class: `view view-${tab}` });
+    const root = h('div', { class: `view view-${tab}` }), back = navigated ? null : focusKeeper();
+    const before = stageNow; stageNow = null;
     cleanup = view.render(root, params, ctx);
+    if (!stageNow && before) layoutStage();
     clear(main, root);
+    back?.();
   } catch (err) {
     console.error(err);
     if (mine !== seq) return;
@@ -60,6 +102,19 @@ async function render(navigated) {
   if (navigated) { scrollTo(0, 0); if (shown) title?.focus({ preventScroll: true }); } else scrollTo(0, y);
   shown = location.hash;
 }
+/** Another tab can cause a refresh in the middle of a word, so put the cursor and the text back. */
+function focusKeeper() {
+  const a = document.activeElement;
+  if (!main.contains(a) || a === main) return null;
+  const i = [...main.querySelectorAll(a.localName)].indexOf(a);
+  const text = a.matches('input') && a.type === 'text' ? [a.value, a.selectionStart, a.selectionEnd] : null;
+  return () => {
+    const el = main.querySelectorAll(a.localName)[i];
+    if (!el || document.querySelector('dialog[open]')) return;
+    el.focus({ preventScroll: true });
+    if (text && el.type === 'text') { el.value = text[0]; el.setSelectionRange(text[1], text[2]); }
+  };
+}
 function runCleanup() { try { cleanup?.(); } catch (e) { console.error(e); } cleanup = null; }
 
 // ---- Banners: storage trouble, offline, update ready ----
@@ -69,16 +124,18 @@ export function banner(id, content) {
   clear(banners, [...notes.values()]);
 }
 const note = (kind, ico, text, ...acts) => h('div', { class: `banner ${kind}`, role: kind === 'error' ? 'alert' : null }, icon(ico, 20), h('p', null, text), acts);
-let lastState;
+let lastNote;
 function storageBanner() {
   const s = store.status;
-  if (s.state === lastState) return;
-  lastState = s.state;
+  if (s.message === lastNote) return;
+  lastNote = s.message;
   banner('storage', s.state === 'ok' ? null : note(s.state === 'recovered' ? 'info' : 'error', 'warn', s.message,
     h('a', { class: 'link', href: '#/plan/backup' }, 'Back up now')));
 }
 async function platform() {
-  const { initPwa } = await import('./pwa.js');
+  const { initPwa, isStandalone } = await import('./pwa.js');
+  // Asks the browser not to clear records when the device runs short of space.
+  if (isStandalone()) navigator.storage?.persist?.().catch(() => {});
   initPwa({
     onOffline: off => banner('offline', off ? note('info', 'offline', 'Offline. Logging still works and saves on this device.') : null),
     onUpdate: apply => banner('update', note('info', 'download', 'A new version is ready. Your records stay as they are.',
@@ -111,5 +168,6 @@ new ResizeObserver(() => document.documentElement.style.setProperty('--dock-h', 
 
 if (!location.hash) history.replaceState(null, '', '#/overview');
 await render(true);
+startStage();
 timers().catch(e => { console.error(e); toast('Timers could not start. Reload to try again.', { kind: 'error' }); });
 platform().catch(e => console.error(e));

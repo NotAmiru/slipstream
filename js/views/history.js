@@ -1,7 +1,7 @@
 // History: all-time totals, past workouts and the best set of every session.
-import { h, btn, clear, confirmDialog, empty, icon, kindTag, pageHead, plural, segmented, toast } from '../ui.js';
+import { h, btn, clear, confirmDialog, icon, pageHead, plural, segmented, toast } from '../ui.js';
 import { fmt, weekStart } from '../dates.js';
-import { shortDate, tidy, trendChart } from '../charts.js';
+import { fit, shortDate, tidy, trendChart } from '../charts.js';
 import { WORKOUTS, exerciseInfo } from '../programme.js';
 import { bests, better, exerciseHistory, loggedExercises, num, pastWorkouts, totals } from '../training.js';
 
@@ -38,6 +38,22 @@ function duration(s) {
   return s < 60 ? `${Math.round(s)} sec` : m < 60 ? `${m} min` : `${Math.floor(m / 60)} hr${m % 60 ? ` ${m % 60} min` : ''}`;
 }
 
+/** What to put on the stage for an exercise at a weight. Names decide, so retired and swapped lifts work too. */
+function equipment(name, kg, info) {
+  const barbell = /barbell|deadlift|trap bar|hip thrust/i;
+  if (/dumbbell|goblet|hammer curl/i.test(name)) return ['dumbbell', { kg }];
+  if (barbell.test(name)) return ['barbell', { kg: Math.max(kg, 20) }];
+  if (/pull-up|hanging/i.test(name)) return ['bar', {}];
+  if (kg > 0) return info ? ['stack', { kg, step: 5, max: Math.max(100, Math.ceil(kg / 50) * 50) }] : ['barbell', { kg: Math.max(kg, 20) }];
+  return ['mat', { progress: 1 }];
+}
+/** Long names use the narrow end of the typeface instead of shrinking. */
+const titled = (name, props) => {
+  const head = pageHead(baseName(name), props), long = Math.max(...baseName(name).split(/\s+/).map(w => w.length));
+  head.querySelector('h1').style.fontStretch = `${long > 11 || name.length > 26 ? 78 : name.length > 16 ? 100 : 125}%`;
+  return head;
+};
+
 export function render(root, params, ctx) {
   const off = ctx.store.subscribe((D, info) => { if (info?.source === 'external' || info?.source === 'replace') { keep = true; ctx.refresh(); } });
   const done = params[0] === undefined ? list(root, ctx) : exercise(root, params[0], ctx);
@@ -52,16 +68,19 @@ function list(root, ctx) {
   keep = false;
   const past = pastWorkouts(store.data);
   if (!past.length) {
-    root.append(pageHead('History'), h('section', { class: 'card' },
-      empty('Nothing logged yet', 'Tick your first set in Gym or Home. Every workout, record and total then builds up here.',
-        h('a', { class: 'btn primary', href: '#/gym' }, 'Go to Gym'))));
+    ctx.stage.show('barbell', { kg: 20 }, { size: 'half' });
+    root.append(h('div', { class: 'stage-space' }), h('div', { class: 'hist-hero thru' }, pageHead('History'),
+      h('p', { class: 'hist-first' }, 'Nothing on the bar yet.')),
+    h('p', { class: 'hist-lead' }, 'Tick your first set and the workout, the weight and your best set are kept here.'),
+    h('div', { class: 'hist-go' }, h('a', { class: 'btn primary huge', href: '#/gym' }, 'Go to Gym'), h('a', { class: 'btn quiet huge', href: '#/home' }, 'Go to Home')));
     return null;
   }
+  ctx.stage.show('trophy', { kind: knownKind(past[0].pid) ?? 'gym' }, { kind: knownKind(past[0].pid) ?? 'gym', size: 'half' });
   const sum = h('section', { class: 'totals', 'aria-label': 'All-time totals' });
   const workouts = h('section', { class: 'hist-workouts', 'aria-label': 'Past workouts' });
-  const exercises = h('section', { class: 'card hist-exercises', 'aria-label': 'Exercises' });
+  const exercises = h('section', { class: 'hist-exercises', 'aria-label': 'Exercises' });
   const panels = h('div', { class: 'hist', 'data-show': state.tab }, workouts, exercises);
-  root.append(pageHead('History'), sum,
+  root.append(h('div', { class: 'stage-space' }), sum,
     segmented('Show', [{ value: 'workouts', label: 'Workouts' }, { value: 'exercises', label: 'Exercises' }], state.tab,
       v => { state.tab = v; panels.dataset.show = v; }, { class: 'hist-tabs' }), panels);
 
@@ -92,22 +111,14 @@ function paintTotals(el, D, past) {
     lifted > 0 && [tidy(t.sets), t.sets === 1 ? 'set' : 'sets'],
     t.seconds > 0 && [duration(t.seconds), 'timed work']
   ].filter(Boolean);
-  const band = [['gym', kinds.gym, 'Gym'], ['home', kinds.home, 'Home'], ['', kinds.other, 'Earlier']].filter(x => x[1]);
-  // Fit the figure to the space, whichever condensed typeface the device has.
-  const big = h('span', { class: 'num' }, hero[0], hero[1] && h('small', null, ` ${hero[1]}`));
-  let width = 0;
-  new ResizeObserver(() => {
-    if (!el.clientWidth || el.clientWidth === width) return;
-    width = el.clientWidth;
-    big.style.fontSize = '100px';
-    const room = width * (width > 640 ? .78 : .98), size = room / big.offsetWidth * 100;
-    big.style.fontSize = `${Math.min(168, Math.max(56, Math.floor(size)))}px`;
-  }).observe(el);
+  const band = [['gym', kinds.gym, 'gym'], ['home', kinds.home, 'home'], ['', kinds.other, 'earlier']].filter(x => x[1]);
+  const big = fit(h('p', { class: 'hero num wide' }, hero[0], hero[1] && h('small', null, ` ${hero[1]}`)), { min: 48, max: () => innerHeight < 500 ? 96 : 170 });
   clear(el,
-    h('p', { class: 'total-hero' }, big, ' ', h('span', { class: 'total-label' }, hero[2])),
+    h('div', { class: 'hist-hero thru' }, pageHead('History'), h('div', { class: 'hero-fit' }, big), h('p', { class: 'hero-label' }, hero[2])),
     h('ul', { class: 'total-facts' }, facts.map(([n, label]) => h('li', null, h('b', { class: 'num' }, n), ' ', label))),
-    h('ul', { class: 'total-band', 'aria-label': 'Workouts by place' }, band.map(([kind, n, label]) =>
-      h('li', { 'data-kind': kind || null, style: { '--n': n } }, h('span', null, h('b', { class: 'num' }, tidy(n)), ' ', label)))));
+    h('div', { class: 'split' },
+      h('div', { class: 'split-bar', 'aria-hidden': 'true' }, band.map(([kind, n]) => h('i', { 'data-kind': kind || null, style: { '--n': n } }))),
+      h('ul', { 'aria-label': 'Workouts by place' }, band.map(([kind, n, label]) => h('li', { 'data-kind': kind || null }, icon(kind || 'history', 20), h('b', null, tidy(n)), ` ${label}`)))));
 }
 
 function paintWorkouts(el, past, ctx, changed) {
@@ -122,9 +133,9 @@ function paintWorkouts(el, past, ctx, changed) {
     const counts = {};
     for (const w of past) counts[w.date.slice(0, 7)] = (counts[w.date.slice(0, 7)] || 0) + 1;
     const left = past.length - state.shown;
-    clear(el, months.map(({ m, items }) => h('section', { class: 'month' },
-      h('header', null, h('h2', null, `${fmt(items[0].date, 'month')} `, h('span', null, m.slice(0, 4))), h('p', { class: 'meta' }, plural(counts[m], 'workout'))),
-      h('div', { class: 'card rows' }, items.map(row)))),
+    clear(el, months.map(({ m, items }) => h('section', { class: 'card month' },
+      h('header', { class: 'cardhead' }, h('h2', null, `${fmt(items[0].date, 'month')} `, h('span', null, m.slice(0, 4))), h('p', { class: 'meta' }, plural(counts[m], 'workout'))),
+      h('div', { class: 'rows' }, items.map(row)))),
       left > 0 && btn(`Show ${Math.min(PAGE, left)} more`, { class: 'wide more', onclick: () => { const at = state.shown; state.shown += PAGE; draw(at); } }));
     if (focusAt) el.querySelectorAll('summary')[focusAt]?.focus({ preventScroll: true });
   }
@@ -138,7 +149,7 @@ function paintWorkouts(el, past, ctx, changed) {
       ontoggle: e => { e.target.open ? (state.open.add(w.key), fill()) : state.open.delete(w.key); } },
       h('summary', null,
         h('span', { class: 'workout-day' }, h('b', { class: 'num' }, Number(w.date.slice(8))), h('span', { class: 'sr' }, ` ${fmt(w.date, 'month')}`)),
-        h('span', { class: 'grow' }, h('strong', null, w.title), h('span', { class: 'meta' }, fmt(w.date, 'weekday'), ' · ',
+        h('span', { class: 'grow' }, h('strong', null, w.title), h('span', { class: 'meta' }, fmt(w.date, 'weekday'), kind && `, ${kind}`, ' · ',
           w.done < w.total ? `${w.done} of ${plural(w.total, 'set')}` : plural(w.total, 'set'))),
         icon('down', 20)), body);
   }
@@ -156,21 +167,22 @@ function paintWorkouts(el, past, ctx, changed) {
   async function remove(w) {
     const { store } = ctx;
     if (!await confirmDialog('Delete this workout?', `${w.title} on ${fmt(w.date, 'long')}, with ${plural(w.done, 'logged set')}. Totals, records and suggestions will change to match.`, { yes: 'Delete', danger: true })) return;
-    const saved = store.data.logs[w.key];
-    if (!saved) return;
+    let saved;
     const at = past.findIndex(x => x.key === w.key);
     const next = (past[at + 1] ?? past[at - 1])?.key;
     store.update(D => {
+      saved = D.logs[w.key]; // with anything another tab has just added
       delete D.logs[w.key];
       if (D.timer?.key === w.key) D.timer = null;
     });
+    if (!saved) { keep = true; changed(); return; }
     state.open.delete(w.key);
     keep = true; changed();
     // The screen is redrawn asynchronously, so move focus once it is there.
     setTimeout(() => document.querySelector(next ? `details[data-key="${CSS.escape(next)}"] summary` : '.view-history h1')?.focus({ preventScroll: true }), 60);
     toast('Workout deleted', { action: 'Undo', onAction: () => {
       let back = false;
-      store.update(D => { if (!Object.hasOwn(D.logs, w.key)) { D.logs[w.key] = saved; back = true; } });
+      store.update(D => { if (saved && !Object.hasOwn(D.logs, w.key)) { D.logs[w.key] = saved; back = true; } });
       if (location.hash.startsWith('#/history')) { keep = true; changed(); }
       toast(back ? 'Workout restored' : 'That workout has been started again, so the old one was not restored.', back ? {} : { kind: 'error', ms: 8000 });
     } });
@@ -186,7 +198,7 @@ function paintExercises(el, D) {
     const b = Object.hasOwn(best, n) ? best[n] : null;
     return { find: n.toLowerCase(), el: h('li', null, h('a', { class: 'row lift', href: exerciseHref(n), dataset: { name: n }, onclick: () => { state.from = n; } },
       h('span', { class: 'grow' }, h('strong', null, nameLabel(n)), b && h('span', { class: 'meta' }, shortDate(b.date))),
-      b && h('span', { class: 'lift-best num' }, setText(b, b.time)), icon('right', 18))) };
+      b && h('span', { class: 'lift-best num' }, setText(b, b.time)))) };
   });
   const filter = () => {
     const words = state.q.toLowerCase().split(/\s+/).filter(Boolean);
@@ -195,7 +207,7 @@ function paintExercises(el, D) {
     none.textContent = hits.length ? '' : `No logged exercise matches “${state.q.trim()}”.`;
   };
   input.addEventListener('input', () => { state.q = input.value; filter(); });
-  clear(el, h('header', { class: 'cardhead' }, h('h2', null, 'Best sets'), h('p', { class: 'meta' }, plural(names.length, 'exercise'))),
+  clear(el, h('header', { class: 'cardhead card' }, h('h2', null, 'Best sets'), h('p', { class: 'meta' }, plural(names.length, 'exercise'))),
     names.length > 7 && h('div', { class: 'find' }, input), out, none);
   filter();
 }
@@ -205,10 +217,11 @@ function exercise(root, name, ctx) {
   const D = ctx.store.data, sessions = exerciseHistory(D, name);
   state.from = name;
   const back = h('a', { class: 'link back', href: '#/history' }, icon('left', 20), 'History');
+  const space = h('div', { class: 'stage-space' });
   const leave = () => { keep = location.hash === '#/history'; };
   if (!sessions.length) {
-    root.append(back, pageHead(baseName(name)), h('section', { class: 'card' },
-      empty('No sets logged', 'This exercise appears here once you tick a set of it.')));
+    ctx.stage.show(...equipment(name, 0, null), { size: 'half' });
+    root.append(space, h('div', { class: 'ex-hero thru' }, back, titled(name)), h('p', { class: 'hist-lead' }, 'No sets logged. Tick a set of this exercise and your best is kept here.'));
     return leave;
   }
   const kind = knownKind(sessions[0].pid), info = exerciseInfo(name);
@@ -224,6 +237,14 @@ function exercise(root, name, ctx) {
   const unit = loaded ? 'kg' : unitOf(sessions[0].time);
   const big = num(record.k) > 0 ? [tidy(num(record.k)), 'kg', `× ${tidy(num(record.r))}${record.time ? ' sec' : ''}`] : [tidy(num(record.r)), num(record.r) === 1 && !record.time ? 'rep' : unitOf(record.time), ''];
 
+  const kg = num(record.k), [model, params] = equipment(name, kg, info);
+  ctx.stage.show(model, params, { kind, size: 'half' });
+  // The plates on the stage, in words.
+  const plates = h('p', { class: 'ex-plates' });
+  if (model === 'barbell' && kg > 20 && !/trap bar/i.test(name)) import('../stage/stage.js').then(({ platesFor }) => {
+    const { perSide, remainder } = platesFor(kg);
+    if (!remainder && perSide.length) plates.textContent = `${perSide.map(p => tidy(p)).join(' + ')} kg each side of a 20 kg bar`;
+  }).catch(() => {});
   const listEl = h('section', { class: 'card ex-sessions', 'aria-label': 'Best set every session' });
   let shown = PAGE;
   const draw = focusAt => {
@@ -240,14 +261,14 @@ function exercise(root, name, ctx) {
     if (focusAt) listEl.querySelectorAll('.session')[focusAt]?.focus({ preventScroll: true });
   };
   draw();
-  root.append(back, pageHead(baseName(name), { meta: [eachSide(name) && 'Each side', !info && 'No longer in your programme'].filter(Boolean).join(' · ') || null }),
-    h('div', { class: 'ex-grid' },
-      h('section', { class: 'record', 'data-kind': kind, 'aria-label': 'Record' },
-        h('p', { class: 'record-label' }, 'Best set'),
-        h('p', { class: 'record-set num' }, big[0], h('small', null, ` ${big[1]}`), big[2] && h('span', null, ` ${big[2]}`)),
-        h('p', { class: 'record-date' }, `${fmt(record.date, 'long')}${info?.perDumbbell && num(record.k) > 0 ? '. Weight of one dumbbell' : ''}`)),
-      h('section', { class: 'card ex-trend' }, h('header', { class: 'cardhead' }, h('h2', null, 'Trend'), h('p', { class: 'meta' }, `Best set each session, ${unit}`)),
-        trendChart(points, { label: 'Best set each session', unit, kind, table: false, lead: 'Latest session' })),
-      listEl));
+  const hero = fit(h('p', { class: 'hero num wide' }, big[0], h('small', null, ` ${big[1]}`), big[2] && h('span', null, ` ${big[2]}`)), { min: 48, max: () => innerHeight < 500 ? 96 : 170 });
+  root.append(space,
+    h('section', { class: 'ex-hero thru', 'data-kind': kind, 'aria-label': 'Best set' }, back,
+      titled(name, { meta: [eachSide(name) && 'Each side', !info && 'No longer in your programme'].filter(Boolean).join(' · ') || null }),
+      h('div', { class: 'hero-fit' }, hero),
+      h('p', { class: 'hero-label' }, `Best set, ${fmt(record.date, 'long')}`, info?.perDumbbell && kg > 0 && '. Weight of one dumbbell.'), plates),
+    h('section', { class: 'card ex-trend' }, h('header', { class: 'cardhead' }, h('h2', null, 'Trend'), h('p', { class: 'meta' }, `Best set each session, ${unit}`)),
+      trendChart(points, { label: 'Best set each session', unit, kind, table: false, lead: 'Latest' })),
+    listEl);
   return leave;
 }

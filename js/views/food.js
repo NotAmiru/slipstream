@@ -1,5 +1,6 @@
-// Food: a list of meals and one open meal. Phones and tablets show one at a time; from 1100px both sit side by side.
+// Food: a printed menu and one open meal. Phones and tablets show one at a time; from 1000px both sit side by side.
 import { h, icon, btn, iconBtn, extLink, pageHead, card, clear, empty, plural, announce, toast } from '../ui.js';
+import { MEALS } from '../meals.js';
 import {
   TYPES, SORTS, findMeal, resolveMeal, variant, swapIndex, isSaved, toggleSaved, selectSwap, listMeals, delta, timeText, steps,
 } from '../foodlogic.js';
@@ -23,12 +24,89 @@ function remember() { try { sessionStorage.setItem(SESSION, JSON.stringify(filte
 
 const typeLine = (m) => h('p', { class: 'meal-type' }, h('span', null, m.type), h('span', null, timeText(m)), m.veg && h('span', null, 'Vegetarian'));
 const originalTag = () => h('p', { class: 'food-orig' }, 'Original recipe figures');
-const FIGS = [['kcal', 'kcal', ''], ['protein', 'Protein', 'g'], ['carbs', 'Carbs', 'g'], ['fat', 'Fat', 'g'], ['fibre', 'Fibre', 'g']];
-const figures = (m) => h('dl', { class: 'figs' }, FIGS.map(([k, name, unit]) =>
-  h('div', { class: `fig-${k}` }, h('dt', null, name), h('dd', { class: 'num' }, String(m.n[k]), unit && h('small', null, unit)))));
+const FIGS = [['kcal', 'kcal', ''], ['protein', 'protein', 'g'], ['carbs', 'carbs', 'g'], ['fat', 'fat', 'g'], ['fibre', 'fibre', 'g']];
+const figures = () => h('dl', { class: 'figs' }, FIGS.map(([k, name]) => h('div', { class: `fig-${k}` }, h('dt', null, name), h('dd', { class: 'num' }))));
+function setFigures(dl, n) {
+  FIGS.forEach(([k, , unit], i) => {
+    clear(dl.children[i].lastChild, String(n[k]), unit && h('small', null, unit));
+    // The area of each plate on the meal page follows its grams.
+    dl.children[i].style.setProperty('--d', Math.sqrt(n[k]).toFixed(2));
+  });
+  return dl;
+}
+
+// ---- Setting names ----
+// Names are set like wood type: the typeface's width axis stretches or narrows each line to fill the measure.
+const STOPS = [50, 62, 75, 87, 100, 112, 125, 137, 150];
+let widths = null; // word -> its width in em at each stop
+function measureWords() {
+  const words = new Set(['n', 'n n']);
+  for (const m of MEALS) for (const x of [m, ...m.swaps]) x.title.split(' ').forEach((w) => words.add(w));
+  const cells = [...words].map((w) => [w, STOPS.map((s) => h('span', { style: { 'font-stretch': `${s}%` } }, w))]);
+  const probe = h('div', { class: 'food-probe display', 'aria-hidden': 'true' }, cells.map(([, spans]) => spans));
+  document.body.append(probe);
+  widths = new Map(cells.map(([w, spans]) => [w, spans.map((s) => s.getBoundingClientRect().width / 100)]));
+  probe.remove();
+  const [one, two] = [widths.get('n'), widths.get('n n')];
+  widths.set(' ', two.map((w, i) => w - 2 * one[i]));
+}
+const lineWidths = (words) => STOPS.map((_, i) => words.reduce((sum, w) => sum + widths.get(w)[i], widths.get(' ')[i] * (words.length - 1)) + 0.06);
+/** The stretch at which a line is `em` wide: 0 if it is too long even at 50, Infinity if too short at 150. */
+function stretchFor(w, em) {
+  if (em >= w.at(-1)) return Infinity;
+  const i = w.findLastIndex((x) => x <= em);
+  return i < 0 ? 0 : STOPS[i] + ((STOPS[i + 1] - STOPS[i]) * (em - w[i])) / (w[i + 1] - w[i]);
+}
+function widthAt(w, stretch) {
+  const i = Math.min(STOPS.findLastIndex((s) => s <= stretch), STOPS.length - 2);
+  return w[i] + ((w[i + 1] - w[i]) * (stretch - STOPS[i])) / (STOPS[i + 1] - STOPS[i]);
+}
+function* splits(words) {
+  for (let bits = 0; bits < 1 << (words.length - 1); bits++) {
+    const lines = [[words[0]]];
+    for (let i = 1; i < words.length; i++) (bits >> (i - 1)) & 1 ? lines.push([words[i]]) : lines.at(-1).push(words[i]);
+    yield lines;
+  }
+}
+/** Lines as { text, size, stretch }. `poster` gives every line its own size and width; otherwise the lines match. */
+function setName(title, width, size, poster) {
+  const [low, high] = poster ? [66, 150] : [72, 128];
+  let best = null;
+  for (const split of splits(title.split(' '))) {
+    let cost = split.length * (poster ? 1 : 1.6), common = high;
+    const lines = split.map((words) => {
+      const w = lineWidths(words), line = { text: words.join(' '), size, stretch: stretchFor(w, width / size) };
+      if (words.at(-1) === '&') cost += 3;
+      if (line.stretch > high) {
+        line.stretch = high;
+        if (poster) {
+          line.size = Math.min(size * 1.7, width / w.at(-1));
+          cost += (line.size / size - 1) + 3 * (1 - (w.at(-1) * line.size) / width);
+        }
+      } else if (line.stretch < low) {
+        line.stretch = low;
+        line.size = width / widthAt(w, low);
+        cost += 1 + 10 * (1 - line.size / size);
+      } else cost += Math.max(0, 100 - line.stretch) / (poster ? 90 : 60);
+      common = Math.min(common, line.stretch);
+      return line;
+    });
+    if (!poster) for (const line of lines) line.stretch = common;
+    if (!best || cost < best.cost) best = { cost, lines };
+  }
+  return best.lines;
+}
+function fitName(el, { poster = false } = {}) {
+  const title = el.dataset.name, width = el.clientWidth;
+  if (!width) return;
+  if (!widths) measureWords();
+  const size = poster ? Math.min(width * 0.155, 104) : parseFloat(getComputedStyle(el).fontSize);
+  const lines = setName(title, width, size, poster);
+  clear(el, lines.flatMap(({ text, size: s, stretch }, i) => [i > 0 && ' ', h('span', { class: 'fit', style: { 'font-size': `${s.toFixed(1)}px`, 'font-stretch': `${stretch.toFixed(1)}%` } }, text)]));
+}
 
 export function render(root, params, { store }) {
-  const wide = matchMedia('(min-width: 1100px)');
+  const wide = matchMedia('(min-width: 1000px)');
   let open = findMeal(params[0])?.id ?? null; // chosen meal
   let shown = null; // meal in the detail pane, which on wide screens falls back to the first in the list
 
@@ -61,7 +139,7 @@ export function render(root, params, { store }) {
   const reset = btn('Reset', { kind: 'plain', class: 'small food-reset', 'aria-label': 'Reset filters and sorting', onclick: () => { setFilter(DEFAULTS); typeCtl.querySelector('select').focus({ preventScroll: true }); } });
 
   const list = h('ul', { class: 'meals' });
-  const none = h('div', { class: 'card food-none' });
+  const none = h('div', { class: 'food-none' });
   const listPane = h('div', { class: 'food-list' },
     h('div', { class: 'food-bar', role: 'group', 'aria-label': 'Filter and sort meals' }, typeCtl, sortCtl, savedCtl),
     h('div', { class: 'food-results' }, count, reset), list, none);
@@ -97,20 +175,22 @@ export function render(root, params, { store }) {
     const meals = visible();
     const held = list.contains(document.activeElement) ? document.activeElement.dataset.f : null;
     clear(list, meals.map(row));
+    fitList();
     if (held) list.querySelector(`[data-f="${held}"]`)?.focus({ preventScroll: true });
     markCurrent();
     list.hidden = !meals.length;
     none.hidden = !!meals.length;
     if (!meals.length) clear(none, noMeals());
   }
+  function fitList() { for (const a of list.querySelectorAll('h2 a')) fitName(a); }
   function row(m) {
     const swaps = findMeal(m.id).swaps.length;
     return h('li', { class: 'meal', dataset: { id: m.id } },
+      h('h2', null, h('a', { href: `#/food/${m.id}`, dataset: { f: `open-${m.id}`, name: m.title }, onclick: (e) => openFromList(e, m.id) }, m.title)),
       typeLine(m),
-      h('h2', null, h('a', { href: `#/food/${m.id}`, dataset: { f: `open-${m.id}` }, onclick: (e) => openFromList(e, m.id) }, m.title)),
       h('p', { class: 'meal-desc' }, m.desc),
       m.originalFigures && originalTag(),
-      figures(m),
+      setFigures(figures(), m.n),
       h('p', { class: 'meal-foot' }, h('span', null, `Figures for ${m.per}`), h('span', { class: 'meal-swap' }, icon('swap', 16), m.swap ? 'Swapped' : plural(swaps, 'swap'))),
       saveButton(m, `save-${m.id}`));
   }
@@ -177,6 +257,7 @@ export function render(root, params, { store }) {
     if (link && y === null) link.closest('li').scrollIntoView({ block: 'center', behavior: 'instant' });
     (link ?? head.querySelector('h1')).focus({ preventScroll: true });
   }
+  const fitTitle = () => { const el = detail.querySelector('.food-name'); if (el) fitName(el, { poster: true }); };
   const focusMeal = () => detail.querySelector('h2')?.focus({ preventScroll: true });
 
   // ---- Detail ----
@@ -198,7 +279,9 @@ export function render(root, params, { store }) {
   }
 
   function buildDetail(meal) {
-    const top = h('div', { class: 'food-top' }), slab = h('div', { class: 'food-slab' });
+    const top = h('div', { class: 'food-top' }), dl = figures(), notes = h('div', { class: 'food-notes' }), slab = h('div', { class: 'food-slab' }, dl, notes);
+    const title = h('h2', { tabindex: '-1', class: 'food-name' }), about = h('div', { class: 'food-about' });
+    top.append(title, about);
     const saveSlot = h('span', { class: 'food-save' });
     const method = card('Method', { class: 'food-method' }), sources = card('Sources', { class: 'food-sources' });
     const methodBody = h('div'), sourceBody = h('ul', { class: 'rows' });
@@ -230,7 +313,8 @@ export function render(root, params, { store }) {
 
     detail.append(
       h('div', { class: 'food-nav' }, btn('All meals', { kind: 'quiet', ico: 'left', class: 'small food-back', onclick: close }), saveSlot),
-      top, h('div', { class: 'food-col' }, slab, swapCard), h('div', { class: 'food-col' }, method, sources),
+      top, slab,
+      h('div', { class: 'food-body' }, h('div', { class: 'food-col' }, swapCard), h('div', { class: 'food-col' }, method, sources)),
       h('p', { class: 'food-note' }, 'Check ingredients and product labels every time, as products change. Figures are estimates. Setform cannot guarantee that any meal is free from allergens.'));
 
     function choose(i) {
@@ -249,15 +333,13 @@ export function render(root, params, { store }) {
       clear(saveSlot, saveButton(m, `detail-${m.id}`));
       if (focusKey) saveSlot.querySelector('button').focus({ preventScroll: true });
       // The heading node stays, so focus on it survives a swap.
-      let title = top.querySelector('h2');
-      if (!title) { title = h('h2', { tabindex: '-1' }); top.append(title); }
+      title.dataset.name = m.title;
       title.textContent = m.title;
-      top.querySelector('.meal-type')?.remove();
-      top.querySelector('.food-lede')?.remove();
-      title.before(typeLine(m));
-      title.after(h('p', { class: 'food-lede' }, m.desc));
-      clear(slab, figures(m), h('p', { class: 'food-per' }, `Figures for ${m.per}`),
-        m.originalFigures && h('div', { class: 'food-warn' }, icon('warn', 20),
+      fitTitle();
+      clear(about, typeLine(m), h('p', { class: 'food-lede' }, m.desc));
+      setFigures(dl, m.n);
+      clear(notes, h('p', { class: 'food-per' }, `Figures for ${m.per}`),
+        m.originalFigures && h('div', { class: 'food-warn' }, icon('warn', 22),
           h('p', null, h('strong', null, 'Original recipe figures'), ` These are for ${meal.title}. They have not been recalculated for this swap.`)));
       const recipe = m.links.find((l) => l.recipe), others = m.links.filter((l) => l !== recipe);
       const list = steps(m.method);
@@ -280,6 +362,7 @@ export function render(root, params, { store }) {
   // After the shell has attached the view, scrolled to the top and focused the page heading.
   queueMicrotask(() => {
     if (!root.isConnected) return;
+    fitList(); fitTitle();
     if (open !== null) {
       document.title = `${resolveMeal(store.data, open).title} · Setform`;
       if (document.activeElement === document.body || document.activeElement === head.querySelector('h1')) focusMeal();
@@ -288,8 +371,20 @@ export function render(root, params, { store }) {
     } else if (leftAt) returnToList();
   });
 
-  const off = store.subscribe(() => { paintList(); paintDetail(); });
-  const relayout = () => { paintList(); paintDetail(); };
-  wide.addEventListener('change', relayout);
-  return () => { off(); wide.removeEventListener('change', relayout); };
+  // Other screens save too, for example when a timer ends. Redraw only for changes that show here.
+  const seen = () => JSON.stringify([store.data.stars, store.data.mealSwaps]);
+  const redraw = () => { drawn = seen(); paintList(); paintDetail(); };
+  let drawn = seen();
+  const off = store.subscribe(() => { if (seen() !== drawn) redraw(); });
+  wide.addEventListener('change', redraw);
+  // Set the names again when the column changes width or the typeface arrives.
+  const sized = new ResizeObserver(() => { fitList(); fitTitle(); });
+  sized.observe(listPane); sized.observe(detail);
+  const fontsIn = () => { widths = null; fitList(); fitTitle(); };
+  document.fonts.addEventListener('loadingdone', fontsIn);
+  return () => {
+    off(); sized.disconnect();
+    wide.removeEventListener('change', redraw);
+    document.fonts.removeEventListener('loadingdone', fontsIn);
+  };
 }

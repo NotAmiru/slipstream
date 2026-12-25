@@ -59,6 +59,7 @@ training.js:
 - `swapExercise(D,log,i,name)` mutates log; `swapOptions(pid,i,currentName)` -> specs incl. the original
 - `addSet(log,i)` `removeSet(log,i)` (keeps at least 1) 
 - `progress(log|null,pid)` -> `{done,total,state:'start'|'resume'|'review'}`
+- `openOn(D,kind,{pid,date},now)` -> `{pid,date}` to show (landing, midnight, bad links); `underWay(log,date,now)` today, or yesterday for up to 5 hours
 - `trained(log)`; `weekSummary(D,date)` -> `{start,days,gym,home,both,sets,byDate:{date:{gym,home,sets}}}`; `eightWeeks(D,today)` -> 8 summaries, oldest first
 - `streak(D,today)` weeks with >=3 distinct trained dates; the unfinished current week never breaks it
 - `pidFor(D,date)`; `setDay(D,dayIdx,pid)` swaps two days; `landing(D,kind,today)` -> `{pid,date}` (started today > today's plan > next due)

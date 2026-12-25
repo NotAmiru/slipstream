@@ -1,29 +1,68 @@
-// Overview: today's workout, the week, eight weeks, weight, new bests and one meal idea.
-import { h, icon, mark, card, slats, empty, plural } from '../ui.js';
-import { art } from '../art.js';
+// Overview: the week as a loaded barbell, today's workout, then the week, eight weeks, weight, bests and a meal.
+import { h, icon, mark, card, empty, plural } from '../ui.js';
 import { weightChart } from '../charts.js';
 import { mealIdea } from '../foodlogic.js';
 import { WORKOUTS, KIND_LABEL } from '../programme.js';
-import { fmt, weekDays, isDate } from '../dates.js';
+import { fmt, weekDays, weekStart, isDate } from '../dates.js';
 import { getLog, pastWorkouts, pidFor, progress, weekSummary, eightWeeks, streak, monthBests, num } from '../training.js';
 
 const link = (pid, date, today) => `#/${WORKOUTS[pid].kind}/${pid}${date === today ? '' : `?date=${date}`}`;
-const svg = markup => { const t = document.createElement('template'); t.innerHTML = markup; return t.content.firstElementChild; };
+const NEVER = '\u2013';
 
 export function render(root, params, ctx) {
-  const D = ctx.store.data, today = ctx.today();
+  const D = ctx.store.data, today = ctx.today(), week = readWeek(D, today);
   root.append(
-    h('header', { class: 'ov-head' },
+    h('div', { class: 'stage-space' }),
+    h('header', { class: 'ov-head thru' },
       h('div', { class: 'brand' }, mark(36), h('span', { class: 'wordmark' }, 'Setform')),
-      h('div', { class: 'ov-title' }, h('h1', { tabindex: '-1' }, 'Overview'), h('p', { class: 'meta' }, fmt(today, 'long'))),
-      h('a', { class: 'btn ov-edit small', href: '#/plan' }, icon('sliders', 20), 'Edit plan')),
-    todayCard(D, today), weekCard(D, today), weeksCard(D, today), weightCard(D), bestsCard(D, today), mealCard(D, today) ?? '');
+      h('div', { class: 'ov-when' }, h('h1', { tabindex: '-1' }, 'Overview'), h('p', null, fmt(today, 'long'))),
+      h('a', { class: 'btn small quiet ov-edit', href: '#/plan' }, icon('sliders', 20), 'Edit plan')),
+    todayPart(D, today),
+    h('div', { class: 'ov-more' }, weekPart(D, today, week), weeksPart(D, today), weightPart(D), bestsPart(D, today), mealPart(D, today) ?? ''));
+  const stop = loadBar(ctx, week, today);
   // A hold can finish, or another tab can save, while this screen is open.
-  return ctx.store.subscribe(() => ctx.refresh());
+  // Rest timers save too; redrawing for those would only lose the reader's place.
+  const state = () => JSON.stringify({ ...ctx.store.data, timer: null });
+  let drawn = state();
+  const off = ctx.store.subscribe(() => { const now = state(); if (now !== drawn) { drawn = now; ctx.refresh(); } });
+  return () => { stop(); off(); };
 }
 
+/* The bar: one plate for each day trained */
+
+let last = null; // the plates this bar was last seen carrying, so only a new one slides on
+function loadBar({ stage }, week, today) {
+  const days = week.map(d => ({ kind: d.kind, done: !!d.got, today: d.date === today }));
+  const start = weekStart(today), done = days.map(d => d.done);
+  const before = last?.start === start ? last.done : null;
+  const fresh = before && done.some((d, i) => d && !before[i]);
+  const show = (list, immediate) => stage.show('week', { days: list }, { kind: week.find(d => d.date === today).shown.kind, size: 'hero', immediate });
+  let wait;
+  if (fresh) {
+    show(days.map((d, i) => ({ ...d, done: d.done && before[i] })), true);
+    wait = setTimeout(() => stage.update({ days }), 450);
+  } else show(days, !!before);
+  last = { start, done };
+  return () => clearTimeout(wait);
+}
+
+/** Each day with what was planned and what was really done. */
+function readWeek(D, today) {
+  const sum = weekSummary(D, today), logs = pastWorkouts(D).filter(x => WORKOUTS[x.pid]);
+  const now = pickToday(D, today).pick.pid;
+  return weekDays(today).map(date => {
+    const got = sum.byDate[date], plan = pidFor(D, date), mine = logs.filter(x => x.date === date);
+    // A trained day opens what was done: the planned workout if it was, otherwise the latest.
+    const pid = got ? (mine.find(x => x.pid === plan) ?? mine[0])?.pid ?? plan : date === today ? now : plan;
+    const both = !!(got?.gym && got?.home);
+    return { date, got, pid, both, shown: WORKOUTS[pid], kind: WORKOUTS[pid].kind, future: date > today, titles: got && mine.length ? mine.map(x => x.title) : [WORKOUTS[pid].title] };
+  });
+}
+
+/* Today */
+
 /** Whatever was started today, unfinished work first; otherwise the plan. */
-function todaysWorkout(D, today) {
+function pickToday(D, today) {
   const planned = pidFor(D, today);
   const started = WORKOUTS.map(({ id }) => ({ pid: id, log: getLog(D, today, id) })).filter(x => x.log)
     .map(x => ({ ...x, ...progress(x.log, x.pid), at: new Date(x.log.started ?? 0).getTime() || 0 }));
@@ -32,115 +71,100 @@ function todaysWorkout(D, today) {
   return { planned, pick: started[0] ?? { pid: planned, log: null, ...progress(null, planned) } };
 }
 
-function todayCard(D, today) {
-  const { planned, pick } = todaysWorkout(D, today);
-  const { pid, log, done, total, state } = pick, w = WORKOUTS[pid];
+/** Breaks a title into the two most even lines, so it can be set as large as the longer one allows. */
+function twoLines(title) {
+  const words = title.split(' ');
+  const cuts = words.slice(1).map((_, i) => [words.slice(0, i + 1).join(' '), words.slice(i + 1).join(' ')]);
+  const size = c => Math.max(...c.map(l => l.length));
+  return cuts.sort((a, b) => size(a) - size(b))[0] ?? [title];
+}
+
+function todayPart(D, today) {
+  const { planned, pick: { pid, log, done, total, state } } = pickToday(D, today), w = WORKOUTS[pid];
   const groups = log ? log.ex.map(e => e.rows.map(r => r?.ok === true)) : w.exercises.map(e => Array(e.sets).fill(false));
   const label = { start: 'Start workout', resume: 'Resume workout', review: 'Review workout' }[state];
-  const status = { start: '', resume: `${done} of ${total} sets done`, review: 'All sets done' }[state];
-  const other = planned === pid ? null : WORKOUTS[planned];
-  return h('section', { class: 'today on-kind', 'data-kind': w.kind, 'aria-label': "Today's workout" },
-    h('div', { class: 'today-in' },
-      h('p', { class: 'today-tag' }, icon(w.kind, 22), `${KIND_LABEL[w.kind]} today`),
-      h('h2', { class: 'today-title' }, w.title),
-      h('div', { class: 'today-info' },
-        h('p', { class: 'today-count' }, `${plural(groups.length, 'exercise')} · ${plural(total, 'set')}`),
-        h('p', null, w.focus),
-        other && h('p', { class: 'today-other' }, 'Planned for today: ', h('a', { href: link(planned, today, today) }, other.title))),
-      h('div', { class: 'today-art' }, svg(art(state === 'review' ? 'done' : w.kind))),
-      h('div', { class: 'today-prog' },
-        h('div', { class: 'today-slats', role: 'img', 'aria-label': `${done} of ${total} sets done` },
-          groups.map(g => h('span', { style: { '--n': g.length } }, g.map(on => h('i', { class: on ? 'on' : null }))))),
-        status && h('p', { 'aria-hidden': state === 'resume' ? 'true' : null }, status))),
-    h('a', { class: 'today-go', href: link(pid, today, today) }, h('span', null, label), icon(state === 'review' ? 'check' : 'right', 28)));
+  const lines = twoLines(w.title), other = planned === pid ? null : WORKOUTS[planned];
+  const facts = state === 'review' ? `Done. All ${total} sets logged` : state === 'resume' ? `${done} of ${total} sets done`
+    : `${plural(groups.length, 'exercise')}, ${plural(total, 'set')}`;
+  return h('section', { class: 'ov-today', 'data-kind': w.kind, 'aria-label': "Today's workout" },
+    h('h2', { class: 'ov-title', style: { '--n': Math.max(...lines.map(l => l.length)) } }, lines.map((l, i) => [i ? ' ' : '', h('span', null, l)])),
+    h('p', { class: 'ov-facts' }, h('span', { class: 'kindtag' }, icon(w.kind, 20), KIND_LABEL[w.kind]), h('span', null, facts)),
+    state === 'resume' && h('div', { class: 'ov-sets', 'aria-hidden': 'true' },
+      groups.map(g => h('span', { style: { '--n': g.length } }, g.map(on => h('i', { class: on ? 'on' : null }))))),
+    h('a', { class: 'btn huge kind ov-go', href: link(pid, today, today) }, label),
+    other && h('p', { class: 'ov-other' }, 'Planned today: ', h('a', { href: link(planned, today, today) }, other.title)));
 }
 
-function weekCard(D, today) {
+/* This week */
+
+/** A plate seen face on when the day is trained, an empty ring when it is not. */
+const plate = (kind, done, both) => h('span', { class: `plate${done ? ' on' : ''}${both ? ' both' : ''}`, 'data-kind': kind, 'aria-hidden': 'true' },
+  both ? [icon('gym', 15), icon('home', 15)] : icon(kind, 19));
+
+function weekPart(D, today, week) {
   const sum = weekSummary(D, today), run = streak(D, today);
-  const logs = pastWorkouts(D).filter(x => WORKOUTS[x.pid]);
-  const days = weekDays(today).map(date => {
-    const got = sum.byDate[date], plan = pidFor(D, date), future = date > today;
-    // A trained day opens what was actually done: the planned workout if it was, otherwise the latest.
-    const mine = logs.filter(x => x.date === date);
-    const shown = got ? (mine.find(x => x.pid === plan) ?? mine[0])?.pid ?? plan : plan;
-    const kind = WORKOUTS[shown].kind, both = !!(got?.gym && got?.home);
-    const words = `${fmt(date, 'weekday')} ${fmt(date, 'dm')}${date === today ? ', today' : ''}. ${WORKOUTS[shown].title}, ${both ? 'gym and home' : kind}. ${got ? `Trained, ${plural(got.sets, 'set')}` : future ? 'Coming up' : 'Not trained'}`;
-    const inside = [
-      h('span', { class: 'wd', 'aria-hidden': 'true' }, fmt(date).slice(0, 3)),
-      h('span', { class: 'num', 'aria-hidden': 'true' }, String(Number(date.slice(8)))),
-      h('span', { class: 'ov-day-kind' }, both ? [icon('gym', 18), icon('home', 18)] : icon(kind, 22)),
-      h('span', { class: 'ov-day-tick' }, got ? icon('check', 20) : null), h('span', { class: 'sr' }, words)];
-    const cls = ['ov-day', got && 'done', both && 'both', future && 'future'].filter(Boolean).join(' ');
-    return h('li', null, future ? h('div', { class: cls, 'data-kind': kind }, inside)
-      : h('a', { class: cls, 'data-kind': kind, href: link(shown, date, today), 'aria-current': date === today ? 'date' : null }, inside));
+  const rows = week.map(({ date, got, pid, both, kind, future, titles }) => {
+    const now = date === today;
+    const inside = [plate(kind, got, both),
+      h('span', { class: 'day-date' }, h('b', null, h('span', { 'aria-hidden': 'true' }, fmt(date).slice(0, 3)), h('span', { class: 'sr' }, fmt(date, 'weekday'))), ' ', String(Number(date.slice(8)))),
+      h('span', { class: 'day-title' }, titles.join(', '), h('span', { class: 'sr' }, both ? ', gym and home' : `, ${kind}`)),
+      got ? h('span', { class: 'day-end done' }, icon('check', 20), h('span', { class: 'sr' }, 'Trained, '), plural(got.sets, 'set'))
+        : h('span', { class: 'day-end' }, now ? 'Today' : future ? h('span', { class: 'sr' }, 'Coming up') : [h('span', { class: 'sr' }, 'Not trained. '), icon('plus', 18), 'Log it'])];
+    const cls = `day${now ? ' now' : ''}${future ? ' future' : ''}`;
+    return h('li', null, future ? h('div', { class: cls }, inside) : h('a', { class: cls, href: link(pid, date, today), 'aria-current': now ? 'date' : null }, inside));
   });
-  const stat = (value, of, label, extra) => h('div', { class: 'ov-stat' },
-    h('dt', null, label), h('dd', null, h('span', { class: 'num' }, String(value)), of && h('span', { class: 'of' }, ` of ${of}`)), extra && h('dd', { class: 'ov-stat-x' }, extra));
-  const bar = (n, of, kind) => h('span', { 'aria-hidden': 'true' }, slats(Math.min(n, of), of, { kind }));
-  return card('This week', { class: 'ov-week' }, h('ol', { class: 'ov-wk' }, days),
-    h('dl', { class: 'ov-stats' },
-      stat(sum.gym, 4, 'Gym days', bar(sum.gym, 4, 'gym')), stat(sum.home, 3, 'Home days', bar(sum.home, 3, 'home')),
-      stat(sum.sets, null, 'Sets done'),
-      stat(run, null, 'Week streak', h('span', { class: 'hint' }, 'Weeks in a row with 3 or more training days'))));
+  const fact = (label, value, of) => h('div', null, h('dt', null, label), h('dd', null, h('b', { class: 'num' }, String(value)), of && ` of ${of}`));
+  return card('This week', { class: 'ov-week' }, h('ol', { class: 'days' }, rows),
+    h('dl', { class: 'ov-sums' },
+      h('div', { class: 'ov-streak' }, h('dt', null, 'Week streak'), h('dd', { class: 'num wide' }, String(run)), h('dd', { class: 'meta' }, 'Weeks in a row with 3 or more training days')),
+      fact('Gym days', sum.gym, 4), fact('Home days', sum.home, 3), fact('Sets done', sum.sets)));
 }
 
-/** One block is one training day, so a gym-and-home day is a single split block. */
-function weeksCard(D, today) {
-  const weeks = eightWeeks(D, today), any = weeks.some(w => w.days), rows = Math.max(4, ...weeks.map(w => w.days));
-  const split = w => [...Array(w.gym - w.both).fill('gym'), ...Array(w.both).fill('both'), ...Array(w.home - w.both).fill('home')];
-  const name = (w, i) => (i === 7 ? 'This week' : `Week of ${fmt(w.start, 'dm')}`);
-  const say = (w, i) => {
-    const bits = [w.gym && `${w.gym} gym`, w.home && `${w.home} home`].filter(Boolean).join(', ');
-    return `${name(w, i)}: ${plural(w.days, 'training day')}${bits ? ` (${bits}${w.both ? `, ${w.both} with both` : ''})` : ''}`;
-  };
-  const read = h('p', { class: 'wks-read meta', 'aria-hidden': 'true' });
-  const cols = weeks.map((w, i) => h('div', { class: `wks-col${i === 7 ? ' wks-now' : ''}` },
-    h('div', { class: 'wks-stack' }, split(w).map(k => h('i', { class: `ov-blk ${k}` })), h('b', { class: 'num' }, w.days ? String(w.days) : '')),
-    h('span', { class: 'wks-day' }, String(Number(w.start.slice(8)))),
-    h('span', { class: 'wks-mon' }, i === 0 || weeks[i - 1].start.slice(5, 7) !== w.start.slice(5, 7) ? fmt(w.start, 'dm').split(' ')[1] : '')));
-  const pick = i => { cols.forEach((c, j) => c.classList.toggle('sel', j === i)); read.textContent = say(weeks[i < 0 ? 7 : i], i < 0 ? 7 : i); };
-  const at = e => {
-    const r = plot.getBoundingClientRect();
-    pick(Math.max(0, Math.min(7, Math.floor((e.clientX - r.left) / r.width * 8))));
-  };
-  const plot = h('div', { class: 'wks-cols', onpointermove: at, onpointerdown: at, onpointerleave: e => { if (e.pointerType === 'mouse') pick(-1); } }, cols);
-  pick(-1);
-  const key = (k, text) => h('li', null, h('i', { class: `ov-blk ${k}` }), text);
-  return card('Training days', { class: 'ov-weeks', meta: 'Last 8 weeks, starting Monday' },
-    h('div', { class: 'wks', 'aria-hidden': 'true', style: { '--rows': rows } }, h('div', { class: 'wks-line' }, h('span', null, '3')), plot),
-    h('ul', { class: 'wks-key', 'aria-hidden': 'true' }, key('gym', 'Gym'), key('home', 'Home'), weeks.some(w => w.both) && key('both', 'Both in one day')),
-    any ? read : h('p', { class: 'meta' }, 'Each day you train adds a block. Three in a week counts towards your streak.'),
-    h('div', { class: 'sr' }, h('table', null, h('caption', null, 'Training days per week, last 8 weeks'),
-      h('thead', null, h('tr', null, ['Week starting', 'Training days', 'Gym', 'Home', 'Both'].map(t => h('th', { scope: 'col' }, t)))),
-      h('tbody', null, weeks.map(w => h('tr', null, h('th', { scope: 'row' }, fmt(w.start, 'dm')), [w.days, w.gym, w.home, w.both].map(n => h('td', null, String(n)))))))));
+/* Eight weeks, each one a bar. Gym plates are tall and solid, home plates short with a white band. */
+
+function weeksPart(D, today) {
+  const weeks = eightWeeks(D, today).reverse(), any = weeks.some(w => w.days);
+  const plates = w => [...Array(w.gym - w.both).fill('gym'), ...Array(w.both).fill('both'), ...Array(w.home - w.both).fill('home')];
+  const split = w => [w.gym && `${w.gym} gym`, w.home && `${w.home} home`].filter(Boolean).join(', ') || 'None';
+  const key = (k, text) => h('li', null, h('i', { class: `disc ${k}` }), text);
+  return card('Training days', { class: 'ov-weeks', meta: 'Last 8 weeks' },
+    any ? null : h('p', { class: 'wks-none' }, 'Every day you train puts a plate on that week\u2019s bar.'),
+    h('table', { class: 'wks' }, h('caption', { class: 'sr' }, 'Training days in each of the last 8 weeks, newest first'),
+      h('thead', { class: 'sr' }, h('tr', null, h('th', { scope: 'col' }, 'Week from Monday'), h('td', null), h('th', { scope: 'col' }, 'Days'), h('th', { scope: 'col' }, 'Gym and home days'))),
+      h('tbody', null, weeks.map((w, i) => h('tr', { class: i ? null : 'now' },
+        h('th', { scope: 'row' }, i ? fmt(w.start, 'dm') : 'This week'),
+        h('td', { class: 'wks-bar', 'aria-hidden': 'true' }, h('div', null, plates(w).map(k => h('i', { class: `disc ${k}` })))),
+        h('td', { class: 'num' }, w.days ? String(w.days) : NEVER),
+        h('td', { class: 'wks-split' }, split(w), w.both ? h('span', { class: 'sr' }, `, ${w.both} with both`) : ''))))),
+    h('ul', { class: 'wks-key', 'aria-hidden': 'true' }, key('gym', 'Gym'), key('home', 'Home'), weeks.some(w => w.both) && key('both', 'Both in a day'),
+      h('li', null, h('i', { class: 'wks-mark' }), '3 days keeps your streak')));
 }
 
-function weightCard(D) {
+/* Weight, bests, meal */
+
+function weightPart(D) {
   const points = Object.entries(D.body).filter(([d]) => isDate(d)).map(([date, b]) => ({ date, value: num(b?.k) }))
     .filter(p => p.value > 0).sort((a, b) => (a.date < b.date ? -1 : 1));
   const box = { class: 'ov-weight' };
-  if (!points.length) return card('Weight', box, empty('No check-ins yet', 'Add your weight in Body and the trend starts here.', h('a', { class: 'btn quiet small', href: '#/body' }, 'Add a check-in')));
+  if (!points.length) return card('Weight', box, empty('No check-ins yet', 'Your trend line starts with your first weight.', h('a', { class: 'btn quiet small', href: '#/body' }, 'Add your weight')));
   return card('Weight', box, weightChart(points, { compact: true }),
     points.length < 2 && h('p', { class: 'meta' }, 'One more check-in on another day draws your trend line.'));
 }
 
 const setText = (s, r) => (s.time ? `${r.r} s` : s.weighted ? `${r.k} kg × ${r.r}` : plural(Number(r.r), 'rep'));
-function bestsCard(D, today) {
-  const list = monthBests(D, today), LIMIT = 3;
-  const row = b => h('a', { class: 'row', href: `#/history/${encodeURIComponent(b.name)}` },
-    h('span', { class: 'grow' }, h('strong', null, b.name), h('span', { class: 'meta' }, `${fmt(b.date, 'dm')}, was ${setText(b, b.previous)}`)),
-    h('span', { class: 'num ov-best' }, setText(b, b)), icon('right', 18));
-  return card(`New best lifts in ${fmt(today, 'month')}`, { class: 'ov-bests' },
+function bestsPart(D, today) {
+  const list = monthBests(D, today), LIMIT = 4;
+  const row = b => h('a', { class: 'best', href: `#/history/${encodeURIComponent(b.name)}` },
+    h('span', { class: 'best-name' }, b.name), h('span', { class: 'num' }, setText(b, b)),
+    h('span', { class: 'meta' }, `${fmt(b.date, 'dm')}, was ${setText(b, b.previous)}`));
+  return card(`New bests in ${fmt(today, 'month')}`, { class: 'ov-bests' },
     list.length ? h('div', { class: 'rows' }, list.slice(0, LIMIT).map(row),
       list.length > LIMIT && h('details', null, h('summary', null, `Show ${list.length - LIMIT} more`, icon('down', 18)), h('div', { class: 'rows' }, list.slice(LIMIT).map(row))))
-      : empty('None yet this month', 'Beat an earlier best on any exercise and it appears here.'));
+      : empty('None yet this month', 'Beat an earlier best on any exercise and it shows here.'));
 }
 
-function mealCard(D, today) {
+function mealPart(D, today) {
   const m = mealIdea(D, today);
-  if (!m) return null;
-  return h('a', { class: 'card ov-meal', href: m.href },
-    h('span', { class: 'ov-meal-tag' }, icon('food', 20), "Today's meal idea"),
-    h('span', { class: 'ov-meal-title' }, m.title), h('span', { class: 'meta' }, m.meta),
-    h('span', { class: 'ov-meal-go' }, 'See the recipe', icon('right', 20)));
+  return m && card("Today's meal idea", { class: 'ov-meal' }, h('a', { href: m.href },
+    h('span', { class: 'display' }, m.title), h('span', { class: 'meta' }, m.meta), h('span', { class: 'link' }, 'See the recipe', icon('right', 18))));
 }

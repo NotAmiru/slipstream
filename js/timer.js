@@ -3,6 +3,7 @@
 import { store } from './store.js';
 import { todayStr } from './dates.js';
 import { WORKOUTS } from './programme.js';
+import { underWay } from './training.js';
 import { h, icon, clear, announce } from './ui.js';
 
 const OVER_MS = 8000; // how long "Rest over" stays up
@@ -10,7 +11,7 @@ const SIDE_MS = 90000; // how long the dock offers "Start side 2"
 const SWAP_MS = 5000; // how long the halfway cue stays up
 const LATE_MS = 15000; // a rest that ended longer ago than this is cleared without a fuss
 
-let dock = null, loop = 0, flash = null, seen = null, painted = '', paintedSecond = -1, parts = {};
+let dock = null, host = null, loop = 0, flash = null, seen = null, painted = '', paintedSecond = -1, parts = {};
 const listeners = new Set();
 
 /* Reading the log */
@@ -32,10 +33,10 @@ export function nextUp(log, i = 0) {
   }
   return null;
 }
-/** Records when a workout was finished, for the time taken. Only when it was finished on its own day. */
+/** Records when a workout was finished, for the time taken. Not for one logged to an earlier day. */
 export function settle(log, key, at = Date.now()) {
   if (!complete(log)) delete log.ended;
-  else if (!log.ended && todayStr(at) === key.slice(0, 10)) log.ended = at;
+  else if (!log.ended && underWay(log, key.slice(0, 10), at)) log.ended = at;
 }
 export const workoutHash = (key) => {
   const date = key.slice(0, 10), pid = pidOf(key);
@@ -143,7 +144,11 @@ function sync() {
     // Only possible if the device clock was moved back.
     if (left > t.total * 1000 + 3000) { cancelTimer(); return; }
     const id = `${t.kind}${t.key}${t.ex}.${t.set}.${t.side}`;
-    if (seen?.id !== id) seen = { id, left, ten: false, half: 0 };
+    if (seen?.id !== id) {
+      // Reloading well into the second side must not say "swap" again.
+      const past = t.halfway && left < t.total * 500 - SWAP_MS;
+      seen = { id, left, ten: false, half: past ? 1 : 0 };
+    }
     if (t.kind === 'hold' && t.halfway && !seen.half && left <= t.total * 500) {
       seen.half = Date.now() + SWAP_MS;
       tones([740, 740]); buzz([200, 100, 200]); announce('Halfway. Swap sides.');
@@ -163,6 +168,19 @@ function sync() {
 
 /* Dock */
 
+/**
+ * Shows the timer for one workout inside its own screen instead of the dock. onState gets
+ * {mode, timer, left, total, fraction} each second (fraction 1 -> 0), or null when there is nothing to show.
+ * Returns a function that hands the timer back to the dock.
+ */
+export function showTimerIn(el, key, onState) {
+  const mine = host = { el, key, onState };
+  painted = ''; el.hidden = true;
+  sync();
+  return () => { if (host !== mine) return; host = null; painted = ''; clear(el); sync(); };
+}
+export const dismissTimer = () => { flash = null; sync(); };
+
 function nextLabel(t) {
   const log = store.data.logs?.[t.key], n = log && nextUp(log, t.ex);
   if (!n) return '';
@@ -173,9 +191,16 @@ function dockButton(label, cls, onclick, aria) {
   return h('button', { type: 'button', class: `t-btn ${cls}`, 'aria-label': aria, onclick }, label);
 }
 function paint(t, left) {
-  if (!dock) return;
-  const src = t || flash?.timer;
-  if (!src) { if (painted) { painted = ''; dock.hidden = true; clear(dock); } return; }
+  const src = t || flash?.timer, inView = !!host && src?.key === host.key, box = inView ? host.el : dock;
+  if (dock && box !== dock && !dock.hidden) { dock.hidden = true; clear(dock); }
+  if (host && !inView && !host.el.hidden) { host.el.hidden = true; clear(host.el); }
+  if (!src || !box) {
+    if (!painted) return;
+    painted = '';
+    if (dock) { dock.hidden = true; clear(dock); }
+    host?.onState(null);
+    return;
+  }
   const swapping = t?.halfway && seen.half > Date.now();
   const mode = t ? (swapping ? 'swap' : t.kind) : flash.mode;
   const title = !t ? flash.title : t.kind === 'rest' ? 'Rest'
@@ -183,31 +208,35 @@ function paint(t, left) {
       : t.halfway ? (seen.half ? 'Second side' : 'First side') : `Set ${t.set + 1}`;
   const next = t?.kind === 'rest' ? nextLabel(t) : '';
   const text = !t ? flash.text : t.kind === 'rest' ? next && `Next: ${next}` : shortName(t.name);
-  const sig = [mode, title, text, src.key, src.ex, src.set, src.side].join('|');
-  if (sig !== painted) {
-    const hadFocus = dock.contains(document.activeElement) && document.activeElement.dataset.t;
+  const sig = [inView, mode, title, text, src.key, src.ex, src.set, src.side].join('|'), fresh = sig !== painted;
+  if (fresh) {
+    if (painted && host && !inView) host.onState(null);
+    const hadFocus = box.contains(document.activeElement) && document.activeElement.dataset.t;
     painted = sig; paintedSecond = -1;
     parts.time = h('span', { class: 't-time num', role: 'timer', 'aria-live': 'off' });
     parts.bar = h('i');
     const act = (label, cls, fn, aria, id) => { const b = dockButton(label, cls, fn, aria); b.dataset.t = id; return b; };
-    clear(dock, h('section', { class: 'tdock', 'aria-label': 'Timer', dataset: { mode, kind: WORKOUTS[pidOf(src.key)]?.kind ?? 'gym' } },
+    const words = [h('b', null, title), text && h('span', null, text)];
+    clear(box, h('section', { class: 'tdock', 'aria-label': 'Timer', dataset: { mode, kind: WORKOUTS[pidOf(src.key)]?.kind ?? 'gym' } },
       h('div', { class: 't-bar', 'aria-hidden': 'true' }, t && parts.bar),
       t ? parts.time : icon(mode === 'side' ? 'swap' : 'check', 30),
-      h('a', { class: 't-info', href: workoutHash(src.key), dataset: { t: 'info' }, onclick: () => setTimeout(() => emit('show', src)) },
-        h('b', null, title), text && h('span', null, text), h('span', { class: 'sr' }, '. Open workout')),
-      t?.kind === 'rest' && act('+15 s', '', () => addTime(15), 'Add 15 seconds', 'add'),
-      t && act(t.kind === 'rest' ? 'Skip' : 'Cancel', 'strong', () => cancelTimer(), t.kind === 'rest' ? 'Skip rest' : 'Cancel hold', 'end'),
-      mode === 'side' && act('Start side 2', 'strong', () => startSide2(src), null, 'end'),
-      !t && h('button', { type: 'button', class: 't-btn t-close', 'aria-label': 'Dismiss', onclick: () => { flash = null; sync(); } }, icon('close', 22))));
-    dock.hidden = false;
-    if (hadFocus) dock.querySelector(`[data-t="${hadFocus}"], .t-close, [data-t]`)?.focus({ preventScroll: true });
+      inView ? h('p', { class: 't-info' }, words)
+        : h('a', { class: 't-info', href: workoutHash(src.key), dataset: { t: 'info' }, onclick: () => setTimeout(() => emit('show', src)) },
+          words, h('span', { class: 'sr' }, '. Open workout')),
+      t?.kind === 'rest' && act('+15 s', 't-add', () => addTime(15), 'Add 15 seconds', 'add'),
+      t && act(t.kind === 'rest' ? 'Skip' : 'Cancel', 'strong t-end', () => cancelTimer(), t.kind === 'rest' ? 'Skip rest' : 'Cancel hold', 'end'),
+      mode === 'side' && act('Start side 2', 'strong t-end', () => startSide2(src), null, 'end'),
+      !t && h('button', { type: 'button', class: 't-btn t-close', 'aria-label': 'Dismiss', onclick: dismissTimer }, icon('close', 22))));
+    box.hidden = false;
+    if (hadFocus) box.querySelector(`[data-t="${hadFocus}"], .t-close, [data-t]`)?.focus({ preventScroll: true });
   }
-  if (!t) return;
-  const second = Math.ceil(left / 1000);
-  if (second === paintedSecond) return;
+  const second = t ? Math.ceil(left / 1000) : 0;
+  if (t && second !== paintedSecond) {
+    parts.time.textContent = clock(second);
+    parts.bar.style.transform = `scaleX(${Math.max(0, (second - 1) / t.total)})`;
+  }
+  if (inView && (fresh || second !== paintedSecond)) host.onState({ mode, timer: src, left: second, total: src.total, fraction: t ? Math.max(0, second / t.total) : 0 });
   paintedSecond = second;
-  parts.time.textContent = clock(second);
-  parts.bar.style.transform = `scaleX(${Math.max(0, (second - 1) / t.total)})`;
 }
 function startSide2(t) {
   const row = rowOf(store.data, t);

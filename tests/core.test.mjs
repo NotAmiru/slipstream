@@ -230,6 +230,16 @@ test('week summaries count distinct dates', () => {
   assert.equal(eight[0].start, '2026-11-02');
 });
 
+test('a workout is under way on its own date and for a few hours past midnight', () => {
+  const at = (d, h, m = 0) => new Date(2026, 11, d, h, m).getTime();
+  const log = { ...train('2026-12-27', 6), started: at(27, 23, 50) };
+  assert.equal(T.underWay(log, '2026-12-27', at(27, 23, 55)), true);
+  assert.equal(T.underWay(log, '2026-12-27', at(28, 0, 30)), true);
+  assert.equal(T.underWay(log, '2026-12-27', at(28, 7)), false);
+  assert.equal(T.underWay(log, '2026-12-26', at(27, 23, 55)), false); // logged to an earlier day
+  assert.equal(T.underWay(null, '2026-12-27', at(28, 0)), false);
+});
+
 test('week streak', () => {
   const week = (monday, n) => Array.from({ length: n }, (_, i) => train(addDays(monday, i), i));
   const past = [...week('2026-12-07', 3), ...week('2026-12-14', 4)];
@@ -270,6 +280,48 @@ test('landing', () => {
 });
 
 /* Records and history */
+
+test('what a Gym or Home screen opens, including around midnight', () => {
+  const at = (d, h, m = 0) => new Date(2026, 11, d, h, m).getTime();
+  const begun = (date, p, started, done = false) => ({ ...T.buildLog(emptyData(), date, p, started),
+    ...(done && { ex: [ex('Cat-cow', [row('', 8)])] }) });
+  const thu = begun('2026-12-24', 3, at(24, 23, 50));
+  const D = withLogs(thu);
+  const open = (kind, ask, now) => { const r = T.openOn(D, kind, ask, now); return [r.pid, r.date]; };
+  // Under way at midnight: same workout, same day, whichever way the screen is opened.
+  for (const ask of [{}, { pid: '3' }, { pid: 3, date: '2026-12-24' }]) assert.deepEqual(open('gym', ask, at(25, 0, 10)), [3, '2026-12-24']);
+  assert.deepEqual(open('gym', { pid: 3, date: '2026-12-25' }, at(25, 0, 10)), [3, '2026-12-25']); // today on request
+  assert.deepEqual(open('gym', { pid: 4 }, at(25, 0, 10)), [4, '2026-12-25']);
+  assert.deepEqual(open('gym', {}, at(25, 9)), [4, '2026-12-25']); // a new morning
+  assert.deepEqual(open('home', {}, at(25, 0, 10)), [5, '2026-12-25']);
+  // Sunday into Monday, when Sunday is no longer in this week.
+  D.logs['2026-12-27_6'] = begun('2026-12-27', 6, at(27, 23, 55));
+  for (const ask of [{}, { pid: 6, date: '2026-12-27' }]) assert.deepEqual(open('home', ask, at(28, 0, 5)), [6, '2026-12-27']);
+  assert.deepEqual(open('home', { pid: 6, date: '2026-12-27' }, at(28, 9)), [6, '2026-12-28']);
+  // Finished: the tab moves on.
+  D.logs['2026-12-27_6'] = begun('2026-12-27', 6, at(27, 23, 55), true);
+  assert.deepEqual(open('home', {}, at(28, 0, 5)), [2, '2026-12-28']);
+  // Bad addresses fall back to today.
+  for (const date of ['2026-12-20', '2026-12-26', '2026-02-30', 'x']) assert.deepEqual(open('gym', { pid: 3, date }, at(25, 9)), [3, '2026-12-25'], date);
+  for (const pid of [2, 9, 'x', '']) assert.deepEqual(open('gym', { pid }, at(25, 9)), [4, '2026-12-25'], String(pid));
+});
+
+test('landing: every workout done, and Sunday', () => {
+  const D = withLogs(...[0, 1, 2, 3, 4, 5].map((p) => train(addDays('2026-12-21', p), p)));
+  assert.deepEqual(T.landing(D, 'gym', '2026-12-26'), { pid: 0, date: '2026-12-28' });
+  assert.deepEqual(T.landing(D, 'home', '2026-12-27'), { pid: 6, date: '2026-12-27' });
+  D.logs['2026-12-27_6'] = train('2026-12-27', 6);
+  assert.deepEqual(T.landing(D, 'home', '2026-12-27'), { pid: 6, date: '2026-12-27' });
+});
+
+test('streak and weeks across New Year', () => {
+  const D = withLogs(...['2026-12-07', '2026-12-21', '2026-12-28'].flatMap((w) => [0, 1, 2].map((i) => train(addDays(w, i), i))));
+  assert.deepEqual([T.streak(D, '2027-01-03'), T.streak(D, '2027-01-05'), T.streak(D, '2027-01-12')], [2, 2, 0]);
+  assert.deepEqual(T.eightWeeks(D, '2027-01-05').map((w) => w.days), [0, 0, 0, 3, 0, 3, 3, 0]);
+  D.logs['2026-12-28_2'] = train('2026-12-28', 2);
+  const { days, gym, home, both } = T.weekSummary(D, '2027-01-01');
+  assert.deepEqual([days, gym, home, both], [3, 2, 2, 1]);
+});
 
 test('records: load first, then reps; bodyweight by reps', () => {
   assert.ok(T.better(row(50, 5), row(45, 10), true));
@@ -526,4 +578,123 @@ test('store: replacing keeps a recovery copy that can be restored', () => {
   area.limit = 10;
   assert.equal(s.replace(emptyData(), 'x'), false);
   assert.deepEqual(s.data.stars, [6], 'nothing is replaced without a recovery copy');
+});
+
+/* Timers. The dock is left out: these check what is saved. */
+const area = new FakeStorage();
+Object.defineProperty(globalThis, 'localStorage', { value: area, configurable: true, writable: true });
+const live = { textContent: '' };
+globalThis.document = { getElementById: () => live, addEventListener() {}, visibilityState: 'visible' };
+const wake = [];
+globalThis.addEventListener = (type, fn) => { if (type === 'focus') wake.push(fn); };
+const { store: shared } = await import('../js/store.js');
+const timer = await import('../js/timer.js');
+shared.init();
+timer.initTimer(null);
+
+const DAY = '2026-12-23', CORE = `${DAY}_2`;
+const timerTests = [];
+/** Runs fn with an unticked Home core workout. */
+const timed = (name, fn) => timerTests.push([name, (t) => {
+  const D = { ...emptyData(), sound: false };
+  D.logs[CORE] = T.buildLog(D, DAY, 2);
+  shared.replace(D, 'test');
+  const hold = (over = {}) => timer.startHold({ key: CORE, ex: 0, set: 0, name: 'Fast march on the spot', seconds: 40, ...over });
+  const oks = (i = 0) => shared.data.logs[CORE].ex[i].rows.map((r) => r.ok);
+  /** The phone sleeps: time passes but no timer callbacks run until the page is woken. */
+  const sleep = (ms) => { t.mock.timers.setTime(Date.now() + ms); wake.forEach((f) => f()); };
+  /** In small steps, because the mock clock runs repeating timeouts only once per call. */
+  const tick = (ms) => { for (let left = ms; left > 0; left -= 50) t.mock.timers.tick(Math.min(50, left)); };
+  try { return fn({ t, hold, oks, sleep, tick }); } finally { timer.cancelTimer(); }
+}]);
+
+timed('a hold ticks its set once and starts the rest', ({ hold, oks, tick }) => {
+  hold();
+  tick(39900);
+  assert.deepEqual(oks(), [false, false, false]);
+  tick(200);
+  assert.deepEqual(oks(), [true, false, false]);
+  assert.deepEqual([shared.data.timer.kind, shared.data.timer.total], ['rest', 30]);
+  shared.update((D) => { D.logs[CORE].ex[0].rows[0].ok = false; }); // unticked by hand
+  tick(60000);
+  assert.deepEqual([oks(), shared.data.timer], [[false, false, false], null]);
+});
+
+timed('waking late ticks the hold and measures the rest from when it ended', ({ hold, oks, sleep }) => {
+  hold();
+  sleep(50000);
+  assert.deepEqual(oks(), [true, false, false]);
+  assert.equal(shared.data.timer.end - Date.now(), 20000);
+  timer.cancelTimer();
+  hold({ set: 1 });
+  sleep(3600000);
+  assert.deepEqual([oks(), shared.data.timer], [[true, true, false], null]);
+});
+
+timed('a hold never ticks a set that was removed, swapped, cleared or cancelled', ({ hold, oks, sleep }) => {
+  const last = { ex: 0, set: 2 };
+  hold(last); shared.update((D) => { D.logs[CORE].ex[0].rows.pop(); }); sleep(41000);
+  assert.deepEqual(oks(), [false, false]);
+  hold(); shared.update((D) => { T.swapExercise(D, D.logs[CORE], 0, 'High knees'); }); sleep(41000);
+  assert.deepEqual(oks(), [false, false, false]);
+  hold({ name: 'High knees' }); assert.equal(timer.cancelTimer({ kind: 'hold', key: CORE, ex: 0, set: 1 }), false);
+  assert.equal(timer.cancelTimer({ key: CORE }), true); sleep(41000);
+  assert.deepEqual(oks(), [false, false, false]);
+  hold({ name: 'High knees' }); shared.update((D) => { delete D.logs[CORE]; }); sleep(41000);
+  assert.deepEqual([shared.data.logs, shared.data.timer], [{}, null]);
+});
+
+timed('each side is run separately', ({ hold, oks, sleep }) => {
+  const side = { ex: 3, name: 'Side plank, each side', seconds: 20, sides: 2 };
+  hold(side); sleep(20001);
+  assert.deepEqual([oks(3), shared.data.logs[CORE].ex[3].rows[0].half, shared.data.timer], [[false, false, false], true, null]);
+  hold({ ...side, side: 2 }); sleep(20001);
+  assert.deepEqual([oks(3), 'half' in shared.data.logs[CORE].ex[3].rows[0]], [[true, false, false], false]);
+});
+
+timed('rest: +15, skip, none after the last set', ({ tick, oks }) => {
+  timer.startRest({ key: CORE, ex: 0, set: 0 });
+  timer.addTime(15);
+  tick(44000);
+  assert.equal(shared.data.timer.kind, 'rest');
+  tick(1100);
+  assert.deepEqual([shared.data.timer, oks()], [null, [false, false, false]]);
+  shared.update((D) => { for (const e of D.logs[CORE].ex) for (const r of e.rows) r.ok = true; });
+  assert.equal(timer.startRest({ key: CORE, ex: 4, set: 2 }), false);
+});
+
+timed('two tabs: a hold the other tab finished is not ticked again', ({ hold, oks, sleep }) => {
+  hold();
+  const other = started(area);
+  other.update((D) => { D.timer = null; D.logs[CORE].ex[0].rows[0].ok = false; D.logs[CORE].ex[0].rows[1].ok = true; });
+  sleep(41000); // this tab has not heard about it yet
+  assert.deepEqual([oks(), shared.data.timer], [[false, true, false], null]);
+});
+
+timed('restoring a copy whose hold has run out ticks nothing', ({ hold, oks, sleep }) => {
+  hold();
+  const copy = structuredClone(shared.data);
+  timer.cancelTimer();
+  sleep(600000);
+  shared.replace(copy, 'test');
+  assert.deepEqual([oks(), shared.data.timer], [[false, false, false], null]);
+});
+
+timed('a workout finished after midnight still records when', ({ t }) => {
+  t.mock.timers.setTime(new Date(2026, 11, 23, 23, 50).getTime());
+  const log = T.buildLog(emptyData(), DAY, 2);
+  for (const e of log.ex) for (const r of e.rows) r.ok = true;
+  timer.settle(log, CORE, Date.now() + 1200000);
+  assert.equal(log.ended, Date.now() + 1200000);
+  timer.settle(log, CORE); // already recorded
+  assert.equal(log.ended, Date.now() + 1200000);
+  const earlier = { ...log, ended: undefined, date: '2026-12-22' };
+  timer.settle(earlier, '2026-12-22_2'); // logged to an earlier day
+  assert.equal(earlier.ended, undefined);
+});
+
+// One fake clock for all of them: Node's gets confused by a timeout left over from an earlier one.
+test('timers', async (t) => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: new Date(2026, 11, 23, 10) });
+  for (const [name, fn] of timerTests) await t.test(name, () => fn(t));
 });

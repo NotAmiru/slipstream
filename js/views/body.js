@@ -1,9 +1,9 @@
 // Body: dated weight and body fat check-ins, the trend, height and date of birth.
-import { h, btn, card, clear, confirmDialog, field, iconBtn, num, pageHead, plural, segmented, sheet, toast } from '../ui.js';
+import { h, announce, btn, card, clear, confirmDialog, field, iconBtn, num, pageHead, plural, segmented, sheet, toast } from '../ui.js';
 import { fmt, isDate } from '../dates.js';
 import { shortDate, tidy, weightChart } from '../charts.js';
 
-const PAGE = 20;
+const PAGE = 12;
 const LIMITS = { k: [20, 400, 'Weight', 'kg'], fat: [2, 75, 'Body fat', '%'] };
 const isObj = v => !!v && typeof v === 'object' && !Array.isArray(v);
 const text = v => typeof v === 'string' || typeof v === 'number' ? String(v) : '';
@@ -30,17 +30,28 @@ function checkNumber(v, key) {
 const clean = v => { const n = num(v); return n == null ? '' : String(Math.round(n * 100) / 100); };
 
 /** Date, weight and body fat boxes shared by the form and the edit sheet. */
-function boxes(values, { today, oninput }) {
+function boxes(values, { today, oninput, stepFrom }) {
   const date = h('input', { type: 'date', name: 'date', value: values.date, max: today, min: '1900-01-01', required: true });
   const number = (key) => h('input', { type: 'text', name: key, inputmode: 'decimal', autocomplete: 'off', enterkeyhint: 'done', maxlength: '7', value: values[key] });
   const k = number('k'), fat = number('fat');
+  /** Weight moves by tenths, so two big buttons beat a keyboard. The first press brings back the last weight. */
+  const nudge = by => {
+    const from = num(k.value), next = from == null || Number.isNaN(from) ? stepFrom() : from + by;
+    if (next == null) return;
+    k.value = String(Math.round(Math.min(LIMITS.k[1], Math.max(LIMITS.k[0], next)) * 100) / 100);
+    k.dispatchEvent(new Event('input', { bubbles: true }));
+    announce(show(k.value, 'k'));
+  };
+  const steps = [iconBtn('minus', 'Take off 0.1 kg', () => nudge(-.1), { class: 'step' }), iconBtn('plus', 'Add 0.1 kg', () => nudge(.1), { class: 'step' })];
+  const canStep = () => { for (const b of steps) b.hidden = !stepFrom || stepFrom() == null; };
+  canStep();
   const f = { k: field('Weight', k, { unit: 'kg' }), fat: field('Body fat', fat, { unit: '%' }), date: field('Date', date) };
   for (const [key, el] of Object.entries({ k, fat, date })) {
     el.addEventListener('input', () => { f[key].error(''); if (key !== 'date') { f.k.error(''); f.fat.error(''); } oninput(read()); });
   }
   const read = () => ({ date: date.value, k: k.value, fat: fat.value });
   return {
-    el: h('div', { class: 'checkin-boxes' }, f.k, f.fat, f.date), read,
+    el: h('div', { class: 'checkin-boxes' }, h('div', { class: 'checkin-weight' }, steps[0], f.k, steps[1]), f.fat, f.date), read, canStep,
     set(v) { date.value = v.date; k.value = v.k; fat.value = v.fat; for (const x of Object.values(f)) x.error(''); },
     /** Returns tidy values, or null after showing what to fix. */
     check(now) {
@@ -79,7 +90,8 @@ export function render(root, params, ctx) {
       paint(); toast('Undone');
     } });
   }
-  const snapshot = (...dates) => Object.fromEntries(dates.map(d => [d, structuredClone(own(store.data.body, d))]));
+  /** Taken inside store.update, where anything another tab saved has already been picked up. */
+  const snapshot = (D, ...dates) => Object.fromEntries(dates.map(d => [d, structuredClone(own(D.body, d))]));
 
   // ---- Add a check-in ----
   // Old versions may have kept something else in the draft, so read only what fits and leave the rest alone.
@@ -88,7 +100,7 @@ export function render(root, params, ctx) {
   const restored = has(pending.k) || has(pending.fat);
   if (!restored) pending.date = ctx.today();
   const dropDraft = D => { delete D.draft.date; delete D.draft.k; delete D.draft.fat; };
-  const form = boxes(pending, { today: ctx.today(), oninput: v => {
+  const form = boxes(pending, { today: ctx.today(), stepFrom: () => series(store.data, 'k')[0]?.value ?? null, oninput: v => {
     note.hidden = true;
     store.update(D => {
       if (has(v.k) || has(v.fat)) Object.assign(D.draft, v); else dropDraft(D);
@@ -110,8 +122,8 @@ export function render(root, params, ctx) {
       busy = false;
       if (!yes || !root.isConnected) return;
     }
-    const before = snapshot(v.date);
-    store.update(D => { D.body[v.date] = merge(own(D.body, v.date) ?? {}, v); dropDraft(D); });
+    let before;
+    store.update(D => { before = snapshot(D, v.date); D.body[v.date] = merge(own(D.body, v.date) ?? {}, v); dropDraft(D); });
     form.set({ date: ctx.today(), k: '', fat: '' });
     note.hidden = true;
     document.activeElement?.blur?.();
@@ -150,8 +162,9 @@ export function render(root, params, ctx) {
         busy = false;
         if (!yes) return;
       }
-      const before = snapshot(date, v.date);
+      let before;
       store.update(D => {
+        before = snapshot(D, date, v.date);
         const from = own(D.body, date) ?? {};
         if (v.date === date) D.body[date] = { ...from, k: v.k, fat: v.fat };
         else {
@@ -180,9 +193,10 @@ export function render(root, params, ctx) {
     if (!isObj(entry)) return;
     const what = ['k', 'fat'].filter(key => has(entry[key])).map(key => show(entry[key], key)).join(' and ');
     if (!await confirmDialog('Delete this check-in?', `${fmt(date, 'long')}${what ? `: ${what}` : ''}.`, { yes: 'Delete', danger: true })) return;
-    const before = snapshot(date), next = entries(store.data).map(([d]) => d);
+    let before;
+    const next = entries(store.data).map(([d]) => d);
     const i = next.indexOf(date);
-    store.update(D => { delete D.body[date]; dropEdit(D, date); });
+    store.update(D => { before = snapshot(D, date); delete D.body[date]; dropEdit(D, date); });
     paint();
     focusRow(next[i + 1] ?? next[i - 1]);
     undoable(`Deleted ${shortDate(date, 'short')}`, before);
@@ -193,20 +207,21 @@ export function render(root, params, ctx) {
   };
 
   // ---- Trend and list ----
-  const trend = h('section', { class: 'card body-trend', 'aria-label': 'Trend' });
+  const trend = h('section', { class: 'body-trend', 'aria-label': 'Trend' }), which = h('div', { class: 'body-which' });
+  const bw = h('div', { class: 'bw' });
   const list = h('section', { class: 'card body-list', 'aria-label': 'Check-ins' });
   const NAMES = { k: 'Weight', fat: 'Body fat' };
   function paintTrend() {
     const points = { k: series(store.data, 'k'), fat: series(store.data, 'fat') };
     const both = points.k.length && points.fat.length;
     const key = points[measure].length ? measure : points.fat.length ? 'fat' : 'k';
-    const plot = h('div');
-    const draw = m => clear(plot, weightChart(points[m], { unit: m === 'k' ? 'kg' : '%', label: NAMES[m], table: false }));
-    clear(trend,
-      h('header', { class: 'trend-head' }, both
-        ? [h('h2', { class: 'sr' }, 'Trend'), segmented('Show trend for', [{ value: 'k', label: 'Weight' }, { value: 'fat', label: 'Body fat' }], key, m => { measure = m; draw(m); })]
-        : h('h2', null, NAMES[key])), plot);
-    draw(key);
+    const any = points[key].length > 0;
+    const draw = m => clear(trend, h('h2', { class: 'sr' }, NAMES[m]), any
+      ? weightChart(points[m], { unit: m === 'k' ? 'kg' : '%', label: NAMES[m], table: false, skyline: true })
+      : [h('p', { class: 'body-first' }, 'Step on the scales.'), h('p', { class: 'body-lead' }, 'Your first weight starts the line. Each one after that shows which way it is going.')]);
+    bw.classList.toggle('is-new', !any);
+    clear(which, both > 0 && segmented('Show trend for', [{ value: 'k', label: 'Weight' }, { value: 'fat', label: 'Body fat' }], key, m => { measure = m; draw(m); }));
+    draw(key); form.canStep();
   }
   function paintList(focusAt) {
     const all = entries(store.data), edits = editsOf(store.data);
@@ -215,7 +230,7 @@ export function render(root, params, ctx) {
     clear(list,
       h('header', { class: 'cardhead' }, h('h2', null, 'Check-ins'), h('p', { class: 'meta' }, plural(all.length, 'entry', 'entries'))),
       h('ul', { class: 'rows' }, all.slice(0, limit).map(([date, e]) => h('li', { class: 'row checkin', dataset: { date } },
-        h('div', { class: 'grow' },
+        h('div', { class: 'checkin-what' },
           h('p', { class: 'checkin-date' }, shortDate(date, 'short'), own(edits, date) && h('b', null, 'Unsaved changes')),
           h('p', { class: 'checkin-values num' }, has(e.k) && h('span', null, show(e.k, 'k')), has(e.fat) && h('span', { class: 'fat' }, show(e.fat, 'fat'), h('span', { class: 'sr' }, ' body fat')))),
         iconBtn('edit', `Edit ${fmt(date, 'long')}`, () => edit(date), { class: 'bare' }),
@@ -223,7 +238,11 @@ export function render(root, params, ctx) {
       all.length > limit && btn(`Show ${Math.min(PAGE, all.length - limit)} more`, { class: 'wide more', onclick: () => { const at = limit; limit += PAGE; paintList(at); } }));
     if (focusAt) list.querySelectorAll('.checkin')[focusAt]?.querySelector('button').focus({ preventScroll: true });
   }
-  const paint = () => { if (root.isConnected) { paintTrend(); paintList(); } };
+  const paint = () => {
+    if (root.isConnected) { paintTrend(); paintList(); }
+    // Another tab's save can replace this screen while a dialog or an undo is still open over it.
+    else if (/^#\/body\b/.test(location.hash)) ctx.refresh();
+  };
 
   // ---- Height and date of birth ----
   function profile() {
@@ -261,11 +280,10 @@ export function render(root, params, ctx) {
         h('div', { class: 'height' }, ftF, inF), h('div', { class: 'dob' }, dobF, age)));
   }
 
-  root.append(pageHead('Body'),
-    h('div', { class: 'body-grid' },
-      h('form', { class: 'card body-add', novalidate: true, 'aria-label': 'New check-in', onsubmit: add },
-        h('header', { class: 'cardhead' }, h('h2', null, 'New check-in')), note, form.el, btn('Save check-in', { kind: 'primary', type: 'submit', class: 'wide' })),
-      trend, list, profile()));
+  bw.append(pageHead('Body', { actions: which }), trend,
+    h('form', { class: 'body-add', novalidate: true, 'aria-label': 'New check-in', onsubmit: add },
+      h('h2', null, 'New check-in'), note, form.el, btn('Save check-in', { kind: 'primary', type: 'submit', class: 'huge' })));
+  root.append(bw, h('div', { class: 'body-more' }, list, profile()));
   paintTrend(); paintList();
   // Another tab or a restored backup changed the data underneath this screen.
   return store.subscribe((D, info) => { if (info?.source === 'external' || info?.source === 'replace') ctx.refresh(); });

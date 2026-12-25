@@ -3,7 +3,7 @@ import { h, icon, btn, card, clear, sheet, toast, field, announce, plural } from
 import { WORKOUTS } from '../programme.js';
 import { fmt, weekDays, dayIndex } from '../dates.js';
 import { setDay, totals, trained } from '../training.js';
-import { exportText, fileName, readBackup } from '../backup.js';
+import { MAX_SIZE, exportText, fileName, readBackup } from '../backup.js';
 import { isStandalone, isIOS } from '../pwa.js';
 
 const TIPS = [
@@ -13,7 +13,6 @@ const TIPS = [
   ['Sets can use different weights.', 'Each one is remembered separately for next time.'],
   ['Sharp pain means stop.', 'Swap the exercise for one that feels fine.']
 ];
-const MAX_FILE = 5 * 1024 * 1024;
 const steps = (...items) => h('ol', { class: 'plan-steps' }, items.map(i => h('li', null, i)));
 
 export function render(root, params, ctx) {
@@ -22,7 +21,7 @@ export function render(root, params, ctx) {
   const sync = () => { week.sync(); sound.sync(); backup.sync(); privacy.sync(); };
   root.append(
     h('header', { class: 'plan-head' },
-      h('a', { class: 'btn small plan-back', href: '#/overview' }, icon('left', 20), 'Overview'),
+      h('a', { class: 'btn small quiet plan-back', href: '#/overview' }, icon('left', 20), 'Overview'),
       h('h1', { tabindex: '-1' }, 'Edit plan')),
     h('div', { class: 'plan-cols' },
       h('div', { class: 'plan-col' }, week.el,
@@ -37,16 +36,18 @@ export function render(root, params, ctx) {
 function weekEditor({ store, today }) {
   const names = weekDays(today()).map(d => fmt(d, 'weekday')), now = dayIndex(today());
   const group = kind => h('optgroup', { label: kind === 'gym' ? 'Gym' : 'Home' }, WORKOUTS.filter(w => w.kind === kind).map(w => h('option', { value: w.id }, w.title)));
+  // The select covers its whole row, so a tap anywhere on a day opens the list.
   const rows = names.map((name, i) => {
-    const tag = h('span', { class: 'pw-kind', 'aria-hidden': 'true' });
+    const tag = h('span', { class: 'plate on', 'aria-hidden': 'true' });
     const select = h('select', { 'aria-label': `${name} workout`, onchange: () => change(i, Number(select.value)) }, group('gym'), group('home'));
-    const el = h('li', { class: 'pw-row' }, h('span', { class: 'pw-day' }, h('strong', null, name.slice(0, 3)), i === now && h('span', { class: 'meta' }, 'Today')), tag, select);
+    const el = h('li', { class: 'pw-row' }, select, tag, h('span', { class: 'pw-day', 'aria-hidden': 'true' }, i === now ? `${name}, today` : name), icon('down', 20));
     return { el, tag, select };
   });
   const sync = () => rows.forEach((r, i) => {
     const w = WORKOUTS[store.data.plan[i]];
     r.select.value = String(w.id);
-    if (r.el.dataset.kind !== w.kind) { r.el.dataset.kind = w.kind; clear(r.tag, icon(w.kind, 22)); }
+    r.select.classList.toggle('long', w.title.length > 15);
+    if (r.el.dataset.kind !== w.kind) { r.el.dataset.kind = w.kind; r.tag.dataset.kind = w.kind; clear(r.tag, icon(w.kind, 19)); }
   });
   const flash = (...ids) => ids.forEach(i => { const { el } = rows[i]; el.classList.remove('pw-moved'); void el.offsetWidth; el.classList.add('pw-moved'); });
   function change(day, pid) {
@@ -63,7 +64,7 @@ function weekEditor({ store, today }) {
     });
   }
   sync();
-  return { sync, el: card('Your week', {}, h('p', { class: 'hint pw-hint' }, 'Pick a workout for a day and it trades places with the day that had it. You always keep 4 gym and 3 home days, and past workouts stay as they are.'), h('ol', { class: 'pw' }, rows.map(r => r.el))) };
+  return { sync, el: card('Your week', {}, h('p', { class: 'hint pw-hint' }, 'Tap a day and pick its workout. The two days trade places, so you always keep 4 gym and 3 home days. Past workouts stay as they are.'), h('ol', { class: 'pw' }, rows.map(r => r.el))) };
 }
 
 /* Sound */
@@ -102,7 +103,7 @@ function backupCard({ store, today }, sync) {
     const f = file.files[0];
     if (!f) return;
     fail('');
-    if (f.size > MAX_FILE) { file.value = ''; return fail('This file is larger than 5 MB, so it is unlikely to be a Setform backup. Nothing has changed.'); }
+    if (f.size > MAX_SIZE) { file.value = ''; return fail('This file is larger than 25 MB, so it is unlikely to be a Setform backup. Nothing has changed.'); }
     let text;
     try { text = await f.text(); } catch { return fail('This file could not be opened. Nothing has changed. Try choosing it again.'); } finally { file.value = ''; }
     const res = readBackup(text);
@@ -193,7 +194,7 @@ const moveCard = () => card('Move from the old Setform', {},
   h('p', { class: 'hint' }, 'Safari and the Home Screen app can keep separate records, so restore inside the app you will train with. The old app keeps its own copy.'));
 
 const installCard = () => card('Install on iPhone', {},
-  steps('Open this page in Safari and tap Share.', 'Tap Add to Home Screen.', 'Turn on Open as Web App.', 'Tap Add.'),
+  steps('Open this page in Safari and tap Share. If you cannot see it, tap the three dots first.', 'Tap Add to Home Screen. You may need to scroll down.', 'Turn on Open as Web App.', 'Tap Add.'),
   h('p', { class: 'hint' }, 'It then opens full screen and works offline.'));
 
 function privacyCard(store) {

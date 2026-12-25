@@ -15,6 +15,31 @@ const signed = n => n > 0 ? `+${tidy(n)}` : `−${tidy(-n)}`;
 /** "82.4 kg" but "18%". */
 const withUnit = (text, unit) => unit ? `${text}${unit === '%' ? '' : '\u00a0'}${unit}` : text;
 
+/**
+ * Sizes one line of display type to the width of its parent, whatever the words and the typeface.
+ * share is how much of the width to use. longest(true) can swap in the widest text before measuring, and longest(false) puts it back.
+ */
+export function fit(el, { min = 44, max = 160, share = .97, longest } = {}) {
+  let was = '';
+  el.classList.add('fit');
+  const go = force => {
+    const box = el.parentElement, pad = box && getComputedStyle(box);
+    const room = box && box.clientWidth - parseFloat(pad.paddingLeft) - parseFloat(pad.paddingRight), key = `${room}/${innerWidth}`;
+    if (!room || (key === was && !force)) return;
+    was = key;
+    longest?.(true);
+    el.style.fontSize = '100px';
+    const size = Math.floor(room * (typeof share === 'function' ? share() : share) / el.offsetWidth * 100), most = typeof max === 'function' ? max() : max;
+    el.style.fontSize = `${Math.max(min, Math.min(most, size))}px`;
+    longest?.(false);
+  };
+  const watch = new ResizeObserver(() => go());
+  queueMicrotask(() => el.parentElement && watch.observe(el.parentElement));
+  // The display face may still be on its way, and it is much wider than the one standing in for it.
+  document.fonts?.load('italic 850 100px Anybody').then(() => go(true), () => {});
+  return el;
+}
+
 function svg(tag, props, ...kids) {
   const el = document.createElementNS(NS, tag);
   for (const [k, v] of Object.entries(props)) el.setAttribute(k, v);
@@ -23,12 +48,12 @@ function svg(tag, props, ...kids) {
 }
 
 /** Round numbers around the values. It need not start at zero: a line shows change, not size. */
-function yScale(values, count) {
+function yScale(values, count, whole) {
   let lo = Math.min(...values), hi = Math.max(...values);
-  const floor = lo >= 0 ? 0 : -Infinity, least = Math.max((hi + lo) * .01, 1);
+  const floor = lo >= 0 ? 0 : -Infinity, least = Math.max((hi + lo) * .01, whole ? 4 : 1);
   if (hi - lo < least) { const mid = (hi + lo) / 2; lo = mid - least / 2; hi = mid + least / 2; }
   const raw = (hi - lo) / count, mag = 10 ** Math.floor(Math.log10(raw));
-  const step = [1, 2, 2.5, 5, 10].map(m => m * mag).find(s => s >= raw - 1e-9);
+  const step = [1, 2, 2.5, 5, 10].map(m => m * mag).find(s => s >= raw - 1e-9 && !(whole && s % 1));
   const from = Math.max(Math.floor(lo / step + 1e-9), Math.ceil(floor / step)), to = Math.max(from + 1, Math.ceil(hi / step - 1e-9));
   const ticks = Array.from({ length: to - from + 1 }, (_, i) => Number(((from + i) * step).toFixed(6)));
   return { ticks, lo: ticks[0], hi: ticks.at(-1) };
@@ -65,12 +90,13 @@ function xTicks(from, to, room) {
  * options  label    what is plotted, for assistive technology
  *          unit     'kg', '%', 'reps', 'sec'
  *          compact  shorter plot and smaller figure
+ *          skyline  the figure fills the width and the line is the top edge of a solid field, with the high and low points labelled
  *          kind     'gym' | 'home' colours the line; otherwise it is ink
  *          table    false leaves out the screen-reader table when the page already lists every value
  *          lead     words before the change, such as 'Latest session'
  *          noun     'check-in' or 'session', used in summaries
  */
-export function trendChart(points, { label = 'Trend', unit = '', compact = false, kind, table = true, noun = 'session', lead = '', emptyTitle = 'Nothing to chart yet', emptyText = '' } = {}) {
+export function trendChart(points, { label = 'Trend', unit = '', compact = false, skyline = false, kind, table = true, noun = 'session', lead = '', emptyTitle = 'Nothing to chart yet', emptyText = '' } = {}) {
   const pts = (points || []).filter(p => p && isDate(p.date) && p.value != null && p.value !== '' && Number.isFinite(Number(p.value)))
     .map(p => ({ ...p, value: Number(p.value) })).sort((a, b) => a.date < b.date ? -1 : a.date > b.date ? 1 : 0);
   if (!pts.length) return h('figure', { class: 'chart is-empty', 'aria-label': `${label}: nothing logged yet` }, empty(emptyTitle, emptyText));
@@ -79,16 +105,17 @@ export function trendChart(points, { label = 'Trend', unit = '', compact = false
   const say = p => p.text || withUnit(tidy(p.value), unit);
   const change = Number((last.value - first.value).toFixed(2));
   const changeText = n === 1 ? `First ${noun}, ${shortDate(first.date)}`
-    : change ? `${withUnit(signed(change), unit)} since ${shortDate(first.date)}` : `Same as ${shortDate(first.date)}`;
+    : change ? `${withUnit(signed(change), unit)} since ${shortDate(first.date)}` : `${lead ? 'same' : 'Same'} as ${shortDate(first.date)}`;
   const lowest = pts.reduce((a, b) => b.value < a.value ? b : a), highest = pts.reduce((a, b) => b.value > a.value ? b : a);
   const summary = n === 1 ? `${label}: ${say(first)} on ${fmt(first.date, 'long')}.`
     : `${label}, ${n} ${noun}s from ${fmt(first.date, 'long')} to ${fmt(last.date, 'long')}. Latest ${say(last)}. ${changeText}. Lowest ${say(lowest)}, highest ${say(highest)}.`;
 
-  const value = h('span', { class: 'num' }), unitEl = h('span', { class: `chart-unit${unit === '%' ? ' tight' : ''}` }), note = h('p', { class: 'chart-note' });
+  const value = h('span', { class: skyline ? 'num wide' : 'num' }), unitEl = h('span', { class: `chart-unit${unit === '%' ? ' tight' : ''}` }), note = h('p', { class: 'chart-note' });
   const plot = h('div', { class: 'chart-plot', ...(n > 1
     ? { role: 'slider', tabindex: '0', 'aria-label': `${label} by date`, 'aria-valuemin': '1', 'aria-valuemax': String(n) } : { 'aria-hidden': 'true' }) });
-  const fig = h('figure', { class: `chart${compact ? ' compact' : ''}${n === 1 ? ' single' : ''}`, 'data-kind': kind, 'aria-label': summary },
-    h('div', { class: 'chart-read' }, h('p', { class: 'chart-value' }, value, unitEl), note), plot,
+  const figure = h('p', { class: 'chart-value' }, value, unitEl);
+  const fig = h('figure', { class: `chart${compact ? ' compact' : ''}${skyline ? ' skyline' : ''}${n === 1 ? ' single' : ''}`, 'data-kind': kind, 'aria-label': summary },
+    h('div', { class: 'chart-read' }, figure, note), plot,
     table && h('div', { class: 'sr' }, h('table', null, h('caption', null, n > 100 ? `${label}, latest 100` : label),
       h('thead', null, h('tr', null, h('th', { scope: 'col' }, 'Date'), h('th', { scope: 'col' }, label))),
       h('tbody', null, pts.slice(-100).reverse().map(p => h('tr', null, h('th', { scope: 'row' }, fmt(p.date, 'long')), h('td', null, say(p))))))));
@@ -110,10 +137,48 @@ export function trendChart(points, { label = 'Trend', unit = '', compact = false
   }
   const stop = () => { if (reading) { reading = false; at = n - 1; read(); } };
 
+  /** The line is the edge of a solid field that runs off both sides. Its high and low points are named instead of an axis. */
+  function drawSkyline(W, H) {
+    const top = 40, bottom = 72, edge = 20, d0 = dayNo(first.date), span = dayNo(last.date) - d0, range = highest.value - lowest.value;
+    // A change under a kilo or a percent should not look like a cliff.
+    const tall = (H - top - bottom) * Math.min(1, range / 1 || 0), rest = (H - top - bottom - tall) / 2;
+    xy = pts.map(p => ({
+      x: Number((span ? edge + (dayNo(p.date) - d0) / span * (W - edge * 2) : W - edge).toFixed(1)),
+      y: Number((top + rest + (range ? (highest.value - p.value) / range * tall : 0)).toFixed(1))
+    }));
+    const line = `M0 ${xy[0].y}L${xy.map(p => `${p.x} ${p.y}`).join('L')}L${W} ${xy.at(-1).y}`;
+    const el = svg('svg', { width: W, height: H, 'aria-hidden': 'true', focusable: 'false' });
+    el.append(svg('path', { class: 'chart-field', d: `${line}V${H}H0Z` }), svg('path', { class: 'chart-line', d: line }));
+    const e = xy.at(-1);
+    el.append(svg('path', { class: 'chart-end', d: `M${e.x - 11} ${e.y + 15}l11 -30h11l-11 30z` }));
+    cursor = svg('line', { class: 'chart-cursor', y1: 0, y2: H });
+    dot = svg('circle', { class: 'chart-dot', r: 8 });
+    el.append(cursor, dot);
+    const tag = (cls, words, x, y) => {
+      const t = h('span', { class: `chart-tag ${cls}`, 'aria-hidden': 'true' }, words), wide = words.length * 7.6 + 8;
+      t.style.left = `${Math.min(Math.max(x - wide / 2, edge - 4), Math.max(edge - 4, W - wide - edge / 2))}px`; t.style.top = `${y}px`;
+      return t;
+    };
+    const at = p => xy[pts.indexOf(p)], when = p => `${say(p)}, ${shortDate(p.date)}`;
+    const tags = [];
+    if (range && highest !== last) tags.push(tag('high', when(highest), at(highest).x, at(highest).y - 31));
+    if (range && lowest !== last) tags.push(tag('low', when(lowest), at(lowest).x, at(lowest).y + 11));
+    let to = -Infinity;
+    if (span) for (const t of xTicks(first.date, last.date, Math.max(2, Math.floor(W / 74)))) {
+      const x = edge + (dayNo(t.date) - d0) / span * (W - edge * 2), wide = t.text.length * 7.6 + 8;
+      if (x - wide / 2 < to + 8 || x - wide / 2 < edge - 4 || x + wide / 2 > W - 6) continue;
+      to = x + wide / 2;
+      tags.push(tag('date', t.text, x, H - 27));
+    }
+    plot.replaceChildren(el, ...tags);
+    read();
+  }
+
   function draw() {
     const W = plot.clientWidth, H = plot.clientHeight;
     if (!W || !H) return;
-    const scale = yScale(pts.map(p => p.value), H < 150 ? 2 : 4), labels = scale.ticks.map(t => tidy(t));
+    if (skyline) { drawSkyline(W, H); return; }
+    const scale = yScale(pts.map(p => p.value), H < 150 ? 2 : 4, unit === 'reps' || unit === 'sec'), labels = scale.ticks.map(t => tidy(t));
     const left = Math.max(...labels.map(t => t.length)) * 7 + 14, right = 12, top = 12, bottom = 26;
     const d0 = dayNo(first.date), span = dayNo(last.date) - d0;
     const px = d => span ? left + (dayNo(d) - d0) / span * (W - left - right) : (left + W - right) / 2;
@@ -169,6 +234,10 @@ export function trendChart(points, { label = 'Trend', unit = '', compact = false
     });
   }
   read();
+  if (skyline) {
+    const widest = pts.map(p => tidy(p.value)).reduce((a, b) => b.length > a.length ? b : a);
+    fit(figure, { min: 72, max: () => innerWidth < 700 ? 190 : innerHeight < 500 ? 104 : Math.min(250, innerHeight * .3), share: () => innerWidth < 700 || innerHeight < 500 ? .98 : 1.35, longest: on => { value.textContent = on ? widest : tidy(pts[at].value); } });
+  }
   new ResizeObserver(draw).observe(plot);
   return fig;
 }

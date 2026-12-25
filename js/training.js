@@ -1,8 +1,9 @@
 // Training rules: suggestions, progress, weeks, streaks and records. Pure functions over the data D.
-import { addDays, dayIndex, isDate, weekDays, weekStart } from './dates.js';
+import { addDays, dayIndex, isDate, todayStr, weekDays, weekStart } from './dates.js';
 import { DEFAULT_PLAN, WORKOUTS, exerciseInfo } from './programme.js';
 
 const STREAK_DAYS = 3;
+const CARRY_MS = 5 * 3600e3; // how long a workout started late in the evening may run on past midnight
 
 /** A number from a weight or reps box; blank or unreadable text gives 0. Accepts a decimal comma. */
 export function num(v) {
@@ -189,6 +190,13 @@ export function progress(log, pid) {
 
 export const trained = (log) => isLog(log) && setCount(log) > 0;
 
+/** True while a workout is being done: started on its own date, and at most a few hours ago if that was yesterday. */
+export function underWay(log, date, now = Date.now()) {
+  const at = isLog(log) ? startedMs(log) : 0;
+  if (!at || todayStr(at) !== date) return false;
+  return todayStr(now) === date || (now > at && now - at < CARRY_MS);
+}
+
 /* Weeks */
 
 function trainedDates(D) {
@@ -268,6 +276,28 @@ export function landing(D, kind, today) {
     .filter((date) => kindOf(pidFor(D, date)) === kind);
   const date = upcoming.find((d) => d >= addDays(monday, 7) || !doneThisWeek.has(pidFor(D, d)));
   return { pid: pidFor(D, date), date };
+}
+
+/**
+ * Which workout and day a Gym or Home screen shows: {pid, date}. Safe to call again on every redraw.
+ * pid and date are what the address asks for, if anything. A workout under way at midnight stays on
+ * the day it was started, even from Sunday into Monday; otherwise only this week's days can be opened.
+ */
+export function openOn(D, kind, { pid = null, date = null } = {}, now = Date.now()) {
+  const today = todayStr(now);
+  const yesterday = addDays(today, -1);
+  const asked = pid !== null && pid !== '' && kindOf(pid) === kind ? Number(pid) : null;
+  const running = (id) => underWay(getLog(D, yesterday, id), yesterday, now);
+  if (isDate(date) && date <= today) {
+    const id = asked ?? landing(D, kind, today).pid;
+    if (date >= weekStart(today) || (date === yesterday && running(id))) return { pid: id, date };
+  }
+  if (asked !== null) return { pid: asked, date: !getLog(D, today, asked) && running(asked) ? yesterday : today };
+  const next = landing(D, kind, today).pid;
+  const late = getLog(D, today, next) ? null : WORKOUTS
+    .filter((w) => w.kind === kind && running(w.id) && progress(getLog(D, yesterday, w.id), w.id).state !== 'review')
+    .sort((a, b) => startedMs(getLog(D, yesterday, b.id)) - startedMs(getLog(D, yesterday, a.id)))[0];
+  return late ? { pid: late.id, date: yesterday } : { pid: next, date: today };
 }
 
 /* Records */

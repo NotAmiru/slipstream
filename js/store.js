@@ -12,6 +12,7 @@ const SCHEMA = 2;
 
 const MESSAGES = {
   unavailable: 'This browser is not letting Setform save. Your changes will be lost when you close it, so download a backup from Edit plan.',
+  conflict: 'Two open Setform tabs changed the same record. This tab’s version is in use. The other is kept as the previous copy in Edit plan.',
   full: 'Storage on this device is full, so your latest changes are not saved. Keep Setform open and download a backup from Edit plan.',
 };
 
@@ -56,8 +57,38 @@ function open(source) {
   return { data, damaged };
 }
 
-const newer = (a, b) => (a.rev ?? 0) > (b.rev ?? 0)
-  || ((a.rev ?? 0) === (b.rev ?? 0) && String(a.savedAt ?? '') > String(b.savedAt ?? ''));
+const same = (a, b) => a === b || JSON.stringify(a) === JSON.stringify(b);
+const NESTED = new Set(['logs', 'body', 'profile', 'draft', 'mealSwaps']);
+
+/**
+ * Combines two versions of the data that both grew from base. Where both changed the same value, mine
+ * wins and clash() is called. A workout or check-in missing from theirs is kept: a spare record can be
+ * deleted again, a lost one cannot be typed back in.
+ */
+function merge(base, mine, theirs, clash) {
+  const join = (b, m, t, keep) => {
+    if (same(m, b)) return t === undefined && keep ? m : t;
+    if (same(t, b) || same(m, t) || t === undefined) return m;
+    if (m === undefined) return t;
+    const lists = Array.isArray(m) && Array.isArray(t);
+    // Sets of different exercises must never be mixed.
+    if (!(lists || (isObject(m) && isObject(t))) || m.n !== t.n) { clash(); return m; }
+    const out = lists ? [] : {};
+    for (const key of new Set([...Object.keys(t), ...Object.keys(m)])) {
+      const value = join(b?.[key], m[key], t[key], keep);
+      if (value !== undefined) out[key] = value;
+    }
+    return out;
+  };
+  const out = {};
+  for (const key of new Set([...Object.keys(theirs), ...Object.keys(mine)])) {
+    const [b, m, t] = [base?.[key], mine[key], theirs[key]];
+    if (NESTED.has(key)) out[key] = join(b, m, t, key === 'logs' || key === 'body');
+    else if (same(m, b)) out[key] = t ?? m;
+    else { out[key] = m; if (!same(t, b) && !same(t, m)) clash(); }
+  }
+  return out;
+}
 
 /**
  * @param storage a Storage-like object; left out, the browser's localStorage is found on init()
@@ -68,6 +99,7 @@ export function createStore(storage, win = globalThis.window) {
   let data = emptyData();
   let record = { schema: SCHEMA, rev: 0, savedAt: '' }; // everything in the saved record except data
   let seen = null; // the exact text last read or written
+  let shared = null; // the exact text last read, so certainly known to other tabs
   let unsaved = false;
   let unkept = null; // damaged text still waiting to be copied somewhere safe
   let recoveryCopy = null;
@@ -116,7 +148,7 @@ export function createStore(storage, win = globalThis.window) {
     unkept = null;
   }
 
-  /** Another tab saved while this one could not. This tab's data wins, so set the other aside. */
+  /** This tab's version of something won over another tab's, so set the other aside. */
   function keepOtherTab(stored) {
     try {
       area.setItem(RECOVERY_KEY, JSON.stringify({
@@ -130,10 +162,10 @@ export function createStore(storage, win = globalThis.window) {
     try {
       area ??= globalThis.localStorage;
       if (!area) throw new Error('No storage');
-      keepDamaged();
       const current = area.getItem(KEY);
       const stored = parseRecord(current);
-      if (stored && current !== seen && newer(stored, record)) keepOtherTab(stored);
+      if (current !== null && current !== seen && !stored) unkept = current;
+      keepDamaged();
       const next = {
         ...record,
         schema: Math.max(SCHEMA, Number(record.schema) || 0),
@@ -161,17 +193,35 @@ export function createStore(storage, win = globalThis.window) {
     data = opened.data;
     record = { ...rest, rev: Number(rest.rev) || 0 };
     seen = text;
+    shared = text;
     unsaved = false;
     return opened.damaged;
   }
 
-  /** Picks up newer data saved by another tab. Unsaved changes here are never thrown away. */
+  /**
+   * Picks up what another tab saved. Reads storage itself, because storage events can arrive late or never.
+   * Normally the other tab built on this tab's last save and is simply newer. If this tab has unsaved
+   * changes, or the other never saw its last save, the two are combined.
+   */
   function sync() {
     const text = read(KEY);
-    if (text === null || text === seen || unsaved || unkept !== null) return false;
+    if (text === null || text === seen || unkept !== null) return false;
     const other = parseRecord(text);
-    if (!other || !newer(other, record)) return false;
+    if (!other) return false;
+    const rev = Number(other.rev) || 0;
+    if (!unsaved && rev > record.rev) { adopt(text); return true; }
+
+    const base = parseRecord(rev > record.rev ? seen : shared)?.data ?? emptyData();
+    const mine = data;
+    const theirs = open(structuredClone(other.data)).data;
+    let clash = false;
+    const merged = merge(base, mine, theirs, () => { clash = true; });
+    const top = Math.max(rev, record.rev);
+    if (clash) keepOtherTab(other);
     adopt(text);
+    record.rev = top;
+    if (!same(merged, theirs)) { data = open(merged).data; unsaved = true; }
+    if (clash) setStatus('recovered', MESSAGES.conflict);
     return true;
   }
 
@@ -185,7 +235,7 @@ export function createStore(storage, win = globalThis.window) {
         setStatus('recovered', `Part of your saved data was damaged (${damaged.join(', ')}) and has been reset. A copy of the original has been kept.`);
       } else {
         const spare = parseRecord(read(RECOVERY_KEY)) ?? parseRecord(read(LEGACY_KEY));
-        if (spare) data = open(spare.data).data;
+        if (spare) data = { ...open(spare.data).data, timer: null };
         setStatus('recovered', spare
           ? 'Your saved data could not be read, so an earlier copy was opened. The original has been kept. Restore a backup if anything is missing.'
           : 'Your saved data could not be read. The original has been kept. Restore a backup to carry on where you left off.');
@@ -215,9 +265,14 @@ export function createStore(storage, win = globalThis.window) {
     connect();
     load();
     if (win?.addEventListener) {
-      const check = () => { if (sync()) notify('external'); };
+      const check = () => {
+        if (!sync()) return;
+        if (unsaved) save();
+        notify('external');
+      };
       win.addEventListener('storage', (e) => { if (e.key === KEY || e.key === null) check(); });
       // iOS can freeze a page, so it may miss storage events.
+      win.document?.addEventListener('visibilitychange', () => { if (win.document.visibilityState === 'visible') check(); });
       win.addEventListener('pageshow', check);
       win.addEventListener('focus', check);
     }
@@ -225,10 +280,12 @@ export function createStore(storage, win = globalThis.window) {
   }
 
   function update(fn) {
-    sync();
+    const others = sync();
     fn(data);
     const saved = save();
     notify('update');
+    // Show what the other tab did too, once the view making this change has finished with it.
+    if (others) queueMicrotask(() => notify('external'));
     return saved;
   }
 
@@ -254,6 +311,8 @@ export function createStore(storage, win = globalThis.window) {
       recoveryCopy = copy;
     }
     data = open(structuredClone(next)).data;
+    // A timer cut short by the swap must not tick a set hours later.
+    if (data.timer?.end <= Date.now()) data.timer = null;
     const saved = save();
     notify('replace');
     return saved;
@@ -271,7 +330,7 @@ export function createStore(storage, win = globalThis.window) {
     recovery,
     restoreRecovery,
     /** Tries again to save, for example after space has been freed. */
-    retry: () => { const saved = save(); notify('status'); return saved; },
+    retry: () => { sync(); const saved = save(); notify('status'); return saved; },
     /** Hides the one-off "recovered" message. */
     dismissStatus: () => { if (status.state === 'recovered') { setStatus('ok'); notify('status'); } },
     subscribe: (fn) => { listeners.add(fn); return () => listeners.delete(fn); },

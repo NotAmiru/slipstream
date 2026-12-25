@@ -2,7 +2,7 @@
 //   node tests/stamp.mjs           stamp
 //   node tests/stamp.mjs --check   fail if stale, or if the file list and the disk disagree
 import { createHash } from 'node:crypto';
-import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 
@@ -16,17 +16,12 @@ const list = sw.match(/const FILES = \[([\s\S]*?)\];/);
 if (!list || !VERSION.test(sw)) fail(['sw.js: FILES or VERSION not found']);
 const files = [...list[1].matchAll(/'([^']+)'/g)].map((m) => m[1]);
 
-const walk = (dir, ext) => {
-  const abs = path.join(root, dir);
-  if (!existsSync(abs)) return [];
-  return readdirSync(abs, { recursive: true, withFileTypes: true })
-    .filter((e) => e.isFile() && ext.test(e.name))
-    .map((e) => path.relative(root, path.join(e.parentPath, e.name)).replaceAll('\\', '/'));
-};
-const onDisk = [
-  ...['index.html', 'manifest.webmanifest'].filter((f) => existsSync(path.join(root, f))),
-  ...walk('css', /\.css$/), ...walk('js', /\.js$/), ...walk('icons', /\.(png|svg)$/),
-];
+// Everything that is not listed here is part of the app, so a new model, texture or script cannot be forgotten.
+const NOT_SHELL = /^(\.|tests\/|docs\/|node_modules\/|sw\.js$|[^/]+\.md$|LICENSE|fonts\/OFL\.txt)/;
+const onDisk = readdirSync(root, { recursive: true, withFileTypes: true })
+  .filter((e) => e.isFile())
+  .map((e) => path.relative(root, path.join(e.parentPath, e.name)).replaceAll('\\', '/'))
+  .filter((f) => !NOT_SHELL.test(f));
 
 const problems = [
   ...files.filter((f, i) => files.indexOf(f) !== i).map((f) => `Listed twice in sw.js: ${f}`),
@@ -41,7 +36,7 @@ const add = (name, bytes) => hash.update(`${name}\0${bytes.length}\0`).update(by
 const text = (s) => Buffer.from(s.replace(/\r\n/g, '\n'));
 for (const f of [...files].sort()) {
   const bytes = readFileSync(path.join(root, f));
-  add(f, f.endsWith('.png') ? bytes : text(bytes.toString('utf8')));
+  add(f, /\.(html|css|js|mjs|json|svg|webmanifest|txt|glsl)$/.test(f) ? text(bytes.toString('utf8')) : bytes);
 }
 add('sw.js', text(sw.replace(VERSION, "const VERSION = '';")));
 const version = hash.digest('hex').slice(0, 12);

@@ -120,8 +120,10 @@ export function toast(text, { action, onAction, kind = 'ok', ms } = {}) {
   const hold = () => clearTimeout(t), go = () => { hold(); t = setTimeout(() => off(), life); };
   el.addEventListener('pointerenter', hold); el.addEventListener('pointerleave', go);
   el.addEventListener('focusin', hold); el.addEventListener('focusout', go);
-  function off() { clearTimeout(t); el.remove(); }
-  host.replaceChildren(el);
+  // Leaves room to scroll the last lines of the page clear of the toast.
+  const room = () => document.documentElement.style.setProperty('--toast-h', `${host.firstChild ? host.offsetHeight + 12 : 0}px`);
+  function off() { clearTimeout(t); el.remove(); room(); }
+  host.replaceChildren(el); room();
   announce(action ? `${text}. ${action} available.` : text);
   return off;
 }

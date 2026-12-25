@@ -3,7 +3,8 @@ import { isDate, todayStr } from './dates.js';
 import { DEFAULT_PLAN, WORKOUTS } from './programme.js';
 import { totals, trained } from './training.js';
 
-const MAX_CHARS = 5 * 1024 * 1024;
+/** Far more than a device can store, so nobody's own backup is ever refused for its size. */
+export const MAX_SIZE = 25 * 1024 * 1024;
 const MAX_DEPTH = 40;
 const MAX_WARNINGS = 50;
 const UNSAFE_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
@@ -24,7 +25,7 @@ export const isObject = (v) => !!v && typeof v === 'object' && !Array.isArray(v)
 export const isPlan = (p) => Array.isArray(p) && p.length === 7
   && [0, 1, 2, 3, 4, 5, 6].every((id) => p.includes(id));
 export const isTimer = (t) => isObject(t) && t.v === 2 && (t.kind === 'rest' || t.kind === 'hold')
-  && typeof t.key === 'string' && Number.isInteger(t.ex) && Number.isInteger(t.set)
+  && typeof t.name === 'string' && /^\d{4}-\d{2}-\d{2}_[0-6]$/.test(t.key) && Number.isInteger(t.ex) && Number.isInteger(t.set)
   && Number.isFinite(t.end) && Number.isFinite(t.total);
 
 export function exportText(D, now = new Date()) {
@@ -55,7 +56,7 @@ export function readBackup(text) {
 function check(input) {
   const text = String(input ?? '').replace(/^\uFEFF/, '').trim();
   if (!text) fail('There is nothing to read. Choose a backup file or paste its full text.');
-  if (text.length > MAX_CHARS) fail('This file is larger than 5 MB, so it is unlikely to be a Setform backup.');
+  if (text.length > MAX_SIZE) fail('This file is larger than 25 MB, so it is unlikely to be a Setform backup.');
 
   let json;
   try {
