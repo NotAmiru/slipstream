@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en-GB">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Setform</title>
+<meta name="description" content="Setform: a private strength-training log and meal planner that works offline.">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<meta name="format-detection" content="telephone=no">
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#eceef1" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#0b0c0e" media="(prefers-color-scheme: dark)">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Setform">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<link rel="manifest" href="./manifest.webmanifest">
+<link rel="icon" href="./icons/icon.svg" type="image/svg+xml">
+<link rel="icon" href="./icons/favicon-32.png" sizes="32x32" type="image/png">
+<link rel="apple-touch-icon" href="./icons/icon-180.png">
+<link rel="stylesheet" href="./css/base.css">
+<link rel="stylesheet" href="./css/overview.css">
+<link rel="stylesheet" href="./css/workout.css">
+<link rel="stylesheet" href="./css/food.css">
+<link rel="stylesheet" href="./css/records.css">
+<script type="module" src="./js/app.js"></script>
+</head>
+<body>
+<button class="skip" type="button" id="skip">Skip to content</button>
+<nav class="nav" id="nav" aria-label="Main"></nav>
+<div class="page">
+  <div id="banners" class="banners"></div>
+  <main id="main" class="main" tabindex="-1"></main>
+</div>
+<div id="dock" class="dock" hidden></div>
+<div id="toasts" class="toasts"></div>
+<div id="live" class="sr" role="status" aria-live="polite"></div>
+<noscript><p class="noscript">Setform needs JavaScript to log your training on this device.</p></noscript>
+</body>
+</html>

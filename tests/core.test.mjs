@@ -1,0 +1,529 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { existsSync, readFileSync } from 'node:fs';
+import * as dates from '../js/dates.js';
+import { DEFAULT_PLAN, EXERCISES, WORKOUTS, videoUrl } from '../js/programme.js';
+import * as T from '../js/training.js';
+import { exportText, fileName, readBackup } from '../js/backup.js';
+import { createStore, emptyData, KEY, RECOVERY_KEY, LEGACY_KEY, CORRUPT_PREFIX } from '../js/store.js';
+
+const { addDays, dayIndex, fmt, isDate, weekDays, weekStart } = dates;
+
+/* Helpers. 2026-12-21 is a Monday. */
+const row = (k, r, ok = true) => ({ k: String(k), r: String(r), ok });
+const logOf = (date, p, ex, started = 1) => ({ date, p, started, ex });
+const ex = (n, rows, extra = {}) => ({ n, min: 6, max: 8, time: false, rows, ...extra });
+const withLogs = (...logs) => {
+  const D = emptyData();
+  for (const l of logs) D.logs[`${l.date}_${l.p}`] = l;
+  return D;
+};
+const train = (date, p) => logOf(date, p, [ex(WORKOUTS[p].exercises[0].name, [row(20, 6)])]);
+
+class FakeStorage {
+  constructor(init = {}, limit = Infinity) { this.map = new Map(Object.entries(init)); this.limit = limit; }
+  get length() { return this.map.size; }
+  key(i) { return [...this.map.keys()][i] ?? null; }
+  getItem(k) { return this.map.get(k) ?? null; }
+  removeItem(k) { this.map.delete(k); }
+  setItem(k, v) {
+    let used = String(v).length;
+    for (const [key, value] of this.map) if (key !== k) used += value.length;
+    if (used > this.limit) throw Object.assign(new Error('full'), { name: 'QuotaExceededError' });
+    this.map.set(k, String(v));
+  }
+}
+const started = (storage, win = null) => { const s = createStore(storage, win); s.init(); return s; };
+const saved = (storage) => JSON.parse(storage.getItem(KEY));
+
+/* Dates */
+
+test('dates: validation, arithmetic and formatting', () => {
+  assert.ok(isDate('2024-02-29'));
+  for (const bad of ['2026-02-29', '2026-13-01', '2026-1-1', '', null, 20260101, '2026-04-31']) assert.equal(isDate(bad), false);
+  assert.equal(addDays('2026-12-31', 1), '2027-01-01');
+  assert.equal(dayIndex('2026-12-21'), 0);
+  assert.equal(dayIndex('2026-12-27'), 6);
+  assert.equal(weekStart('2026-12-27'), '2026-12-21');
+  assert.deepEqual(weekDays('2026-12-31').slice(-2), ['2027-01-02', '2027-01-03']);
+  assert.equal(fmt('2026-12-25', 'short'), 'Fri 25 Dec');
+  assert.equal(fmt('2026-12-25', 'long'), 'Friday 25 December 2026');
+  assert.equal(fmt('2026-12-25', 'dm'), '25 Dec');
+  assert.equal(fmt('2026-12-25', 'weekday'), 'Friday');
+  assert.equal(fmt('2026-12-25', 'month'), 'December');
+});
+
+test('dates: correct through clock changes in several time zones', () => {
+  const code = `
+    import assert from 'node:assert/strict';
+    const { todayStr, parse, addDays, dayIndex, weekStart } = await import(${JSON.stringify(new URL('../js/dates.js', import.meta.url).href)});
+    let s = '2026-01-01';
+    let i = dayIndex(s);
+    for (let n = 0; n < 800; n++) {
+      const [y, m, d] = s.split('-').map(Number);
+      assert.equal(todayStr(new Date(y, m - 1, d, 0, 0, 1)), s);
+      assert.equal(todayStr(new Date(y, m - 1, d, 23, 59, 59)), s);
+      assert.equal(parse(s).getHours(), 12);
+      assert.equal((parse(s).getDay() + 6) % 7, dayIndex(s));
+      assert.equal(dayIndex(weekStart(s)), 0);
+      assert.equal(dayIndex(s), i);
+      assert.equal(addDays(addDays(s, 1), -1), s);
+      s = addDays(s, 1);
+      i = (i + 1) % 7;
+    }
+    console.log(new Date(2026, 6, 1).getTimezoneOffset());`;
+  const offsets = ['Europe/London', 'America/Los_Angeles', 'Pacific/Auckland'].map((TZ) => Number(
+    execFileSync(process.execPath, ['--input-type=module', '-e', code], { env: { ...process.env, TZ }, encoding: 'utf8' }),
+  ));
+  assert.deepEqual(offsets, [-60, 420, -720], 'the time zones really were applied');
+});
+
+/* Programme */
+
+// Set SETFORM_BRIEF to the path of the original brief to compare every line with it.
+const brief = existsSync(process.env.SETFORM_BRIEF ?? '') ? process.env.SETFORM_BRIEF : null;
+
+test('programme matches Appendix A', { skip: !brief && 'brief not available' }, () => {
+  const text = readFileSync(brief, 'utf8').replace(/\r/g, '');
+  const [plan, notes] = text.split('## Appendix A')[1].split('## Appendix B')[0].split('## Exercise notes');
+  const side = (n) => n.replace(' (each side)', ', each side');
+
+  // Rebuild each document line from the code and compare text with text.
+  const planLines = plan.split('\n').map((l) => l.trim()).filter((l) => /^(###|Focus|Warm-up|\d+\.)/.test(l))
+    .map((l) => l.replace(/^(### .*?) \(\w+, (gym|home).*$/, '$1 | $2')).map((l) => l.replaceAll(' (each side)', ', each side'));
+  const built = WORKOUTS.flatMap((w) => [`### ${w.title} | ${w.kind}`, `Focus: ${w.focus}`, `Warm-up: ${w.warmup}`,
+    ...w.exercises.map((e, i) => `${i + 1}. ${e.name}: ${e.sets} x ${e.min}-${e.max}${e.time ? ' seconds' : ''}, rest ${e.rest}s${
+      e.swaps.length ? `. Swaps: ${e.swaps.map((s) => s.name).join('; ')}` : ''}`)]);
+  assert.deepEqual(built, planLines.map(side));
+
+  const noteLines = notes.split('\n').map((l) => l.trim()).filter((l) => l.startsWith('- '));
+  const builtNotes = Object.entries(EXERCISES).map(([n, e]) => `- ${n}: ${e.note}${e.step ? ` [+${e.step} kg]` : ''}${e.video ? ` ${e.video}` : ''}`);
+  assert.deepEqual(builtNotes, noteLines);
+});
+
+test('programme: details, swaps and videos', () => {
+  assert.equal(WORKOUTS.length, 7);
+  assert.equal(WORKOUTS.filter((w) => w.kind === 'gym').length, 4);
+  WORKOUTS.forEach((w, id) => {
+    assert.equal(w.id, id);
+    for (const e of w.exercises) {
+      for (const s of [e, ...e.swaps]) assert.ok(EXERCISES[s.name], s.name);
+      for (const s of e.swaps) {
+        const target = { 'Wall sit': [30, 60, true], 'Hanging knee raise': [8, 12, false] }[s.name] ?? [e.min, e.max, e.time];
+        assert.deepEqual([s.min, s.max, s.time], target, s.name);
+      }
+    }
+  });
+  const flagged = (f) => Object.keys(EXERCISES).filter((n) => EXERCISES[n][f]);
+  assert.deepEqual(flagged('halfway'), ['Kneeling hip flexor stretch', 'Lying hamstring stretch', 'Figure-four glute stretch', 'Wall calf stretch']);
+  assert.equal(flagged('perDumbbell').length, 9);
+  assert.ok(EXERCISES['Dumbbell shoulder press'].perDumbbell && !EXERCISES['Goblet squat'].perDumbbell);
+  assert.equal(EXERCISES['Pull-up'].weighted, false);
+  assert.ok(EXERCISES['Side plank, each side'].perSide);
+  assert.deepEqual(videoUrl('Push-up'), { url: 'https://www.youtube.com/watch?v=WDIpL0pjun0', search: false });
+  const search = videoUrl('Bird dog, each side');
+  assert.ok(search.search && search.url.startsWith('https://www.youtube.com/results?search_query=Bird%20dog%20'));
+  assert.equal(videoUrl('constructor').search, true);
+});
+
+/* Suggestions */
+
+const BENCH = 'Barbell bench press';
+const spec = { min: 6, max: 8, time: false, sets: 3 };
+
+test('suggest: first time has an empty weight and the minimum reps', () => {
+  const s = T.suggest(emptyData(), BENCH, spec, '2026-12-21');
+  assert.deepEqual(s.rows, Array(3).fill({ k: '', r: '6' }));
+  assert.equal(s.last, null);
+  assert.equal(s.up, false);
+});
+
+test('suggest: raises each set by the step only when every set reached the top', () => {
+  const D = withLogs(logOf('2026-12-14', 0, [ex(BENCH, [row(40, 8), row(42.5, 9), row(37.6, 8)])]));
+  const s = T.suggest(D, BENCH, spec, '2026-12-21');
+  assert.equal(s.up, true);
+  assert.deepEqual(s.rows, [{ k: '42.5', r: '6' }, { k: '45', r: '6' }, { k: '40.1', r: '6' }]);
+  assert.match(s.text, /add 2\.5 kg/);
+
+  D.logs['2026-12-14_0'].ex[0].rows[1].r = '7';
+  const same = T.suggest(D, BENCH, spec, '2026-12-21');
+  assert.equal(same.up, false);
+  assert.deepEqual(same.rows, [{ k: '40', r: '8' }, { k: '42.5', r: '7' }, { k: '37.6', r: '8' }]);
+});
+
+test('suggest: too few sets or an extra weak set stops a rise', () => {
+  const two = withLogs(logOf('2026-12-14', 0, [ex(BENCH, [row(40, 8), row(45, 8, false), row(42, 8)])]));
+  const s = T.suggest(two, BENCH, spec, '2026-12-21');
+  assert.equal(s.up, false);
+  assert.deepEqual(s.rows.map((r) => r.k), ['40', '40', '42']);
+  assert.equal(s.last.rows.length, 2);
+  const extra = withLogs(logOf('2026-12-14', 0, [ex(BENCH, [row(40, 8), row(40, 8), row(40, 8), row(40, 6)])]));
+  assert.equal(T.suggest(extra, BENCH, spec, '2026-12-21').up, false);
+});
+
+test('suggest: ignores today, later dates, unticked drafts and other exercises', () => {
+  const D = withLogs(
+    logOf('2026-12-07', 0, [ex(BENCH, [row(30, 7), row(30, 7), row(30, 7)])]),
+    logOf('2026-12-14', 0, [ex(BENCH, [row(90, 8, false)])]),
+    logOf('2026-12-15', 0, [ex('Dumbbell bench press', [row(99, 8)])]),
+    logOf('2026-12-21', 0, [ex(BENCH, [row(80, 8)])]),
+    logOf('2026-12-22', 0, [ex(BENCH, [row(85, 8)])]),
+  );
+  const s = T.suggest(D, BENCH, spec, '2026-12-21');
+  assert.equal(s.last.date, '2026-12-07');
+  assert.equal(s.rows[0].k, '30');
+});
+
+test('suggest: bodyweight and timed work never gains weight and stays at the top', () => {
+  const D = withLogs(logOf('2026-12-14', 5, [ex('Push-up', [row('', 15), row('', 18), row('', 15)], { min: 8, max: 15 })]));
+  const s = T.suggest(D, 'Push-up', { min: 8, max: 15, sets: 3 }, '2026-12-21');
+  assert.deepEqual(s.rows, Array(3).fill({ k: '', r: '15' }));
+  assert.equal(s.up, false);
+  assert.equal(s.step, null);
+  const P = withLogs(logOf('2026-12-14', 4, [ex('Plank', [row('', 60), row('', 45)], { min: 30, max: 60, time: true })]));
+  assert.deepEqual(T.suggest(P, 'Plank', { min: 30, max: 60, time: true, sets: 3 }, '2026-12-21').rows.map((r) => r.r), ['60', '45', '45']);
+});
+
+/* Logs */
+
+test('building, swapping and changing sets', () => {
+  const D = emptyData();
+  const log = T.buildLog(D, '2026-12-22', 1, 123);
+  assert.deepEqual(Object.keys(D.logs), []);
+  assert.equal(log.started, 123);
+  assert.equal(log.ex.length, 6);
+  assert.ok(!T.trained(log));
+  assert.deepEqual(T.swapOptions(1, 5, 'Cable crunch').map((o) => [o.name, o.current]), [['Cable crunch', true], ['Hanging knee raise', false]]);
+  log.ex[5].note = 'keep';
+  assert.equal(T.swapExercise(D, log, 5, 'Hanging knee raise'), true);
+  assert.deepEqual(log.ex[5], { n: 'Hanging knee raise', min: 8, max: 12, time: false, note: 'keep', rows: Array(2).fill({ k: '', r: '8', ok: false }) });
+  assert.equal(T.swapExercise(D, log, 5, 'Deadlift'), false);
+  log.ex[0].rows[2] = row(60, 7);
+  T.addSet(log, 0);
+  assert.deepEqual(log.ex[0].rows[3], { k: '60', r: '7', ok: false });
+  for (let i = 0; i < 9; i++) T.removeSet(log, 0);
+  assert.equal(log.ex[0].rows.length, 1);
+});
+
+test('progress states', () => {
+  assert.deepEqual(T.progress(null, 0), { done: 0, total: 19, state: 'start' });
+  const log = T.buildLog(emptyData(), '2026-12-21', 6);
+  assert.equal(T.progress(log, 6).state, 'start');
+  log.ex[0].rows[0].ok = true;
+  assert.equal(T.progress(log, 6).state, 'resume');
+  log.ex.forEach((e) => e.rows.forEach((r) => { r.ok = true; }));
+  assert.equal(T.progress(log, 6).state, 'review');
+});
+
+/* Weeks */
+
+test('week summaries count distinct dates', () => {
+  const draft = logOf('2026-12-24', 3, [ex(BENCH, [row(40, 8, false)])]);
+  const D = withLogs(train('2026-12-21', 0), train('2026-12-21', 2), train('2026-12-23', 2), draft, train('2026-12-28', 0));
+  const w = T.weekSummary(D, '2026-12-25');
+  assert.deepEqual({ ...w, byDate: Object.keys(w.byDate) },
+    { start: '2026-12-21', days: 2, gym: 1, home: 2, both: 1, sets: 3, byDate: ['2026-12-21', '2026-12-23'] });
+  const eight = T.eightWeeks(D, '2026-12-25');
+  assert.equal(eight.length, 8);
+  assert.equal(eight[7].days, 2);
+  assert.equal(eight[0].start, '2026-11-02');
+});
+
+test('week streak', () => {
+  const week = (monday, n) => Array.from({ length: n }, (_, i) => train(addDays(monday, i), i));
+  const past = [...week('2026-12-07', 3), ...week('2026-12-14', 4)];
+  assert.equal(T.streak(emptyData(), '2026-12-25'), 0);
+  assert.equal(T.streak(withLogs(...past), '2026-12-25'), 2);
+  assert.equal(T.streak(withLogs(...past, ...week('2026-12-21', 2)), '2026-12-25'), 2);
+  assert.equal(T.streak(withLogs(...past, ...week('2026-12-21', 3)), '2026-12-25'), 3);
+  assert.equal(T.streak(withLogs(...past), '2027-01-01'), 0);
+  // Three workouts on two dates do not qualify.
+  assert.equal(T.streak(withLogs(train('2026-12-14', 0), train('2026-12-14', 1), train('2026-12-15', 2)), '2026-12-16'), 0);
+});
+
+test('changing a day trades places and keeps every workout', () => {
+  const D = emptyData();
+  assert.equal(T.setDay(D, 0, 4), true);
+  assert.deepEqual(D.plan, [4, 1, 2, 3, 0, 5, 6]);
+  assert.equal(T.setDay(D, 0, 9), false);
+  assert.deepEqual([...D.plan].sort(), DEFAULT_PLAN);
+  assert.equal(T.pidFor(D, '2026-12-25'), 0);
+});
+
+test('landing', () => {
+  const at = (D, kind, today) => { const l = T.landing(D, kind, today); return [l.pid, l.date]; };
+  const D = emptyData();
+  assert.deepEqual(at(D, 'gym', '2026-12-21'), [0, '2026-12-21']);
+  assert.deepEqual(at(D, 'home', '2026-12-21'), [2, '2026-12-23']);
+  assert.deepEqual(at(D, 'gym', '2026-12-26'), [0, '2026-12-28']);
+  // Something started today wins, even before a set is ticked.
+  const S = withLogs(logOf('2026-12-21', 4, [ex('Deadlift', [row(60, 5, false)])]));
+  assert.deepEqual(at(S, 'gym', '2026-12-21'), [4, '2026-12-21']);
+  // Thursday's session was done early, so Friday's is next.
+  assert.deepEqual(at(withLogs(train('2026-12-22', 3)), 'gym', '2026-12-23'), [4, '2026-12-25']);
+  // Everything finished wraps to next week.
+  assert.deepEqual(at(withLogs(train('2026-12-22', 3), train('2026-12-22', 4)), 'gym', '2026-12-23'), [0, '2026-12-28']);
+  T.setDay(D, 0, 5);
+  assert.deepEqual(at(D, 'home', '2026-12-21'), [5, '2026-12-21']);
+  assert.deepEqual(at(D, 'gym', '2026-12-21'), [1, '2026-12-22']);
+});
+
+/* Records and history */
+
+test('records: load first, then reps; bodyweight by reps', () => {
+  assert.ok(T.better(row(50, 5), row(45, 10), true));
+  assert.ok(T.better(row(50, 6), row(50, 5), true));
+  assert.ok(!T.better(row(50, 5), row(50, 5), true));
+  assert.deepEqual(T.bestSet([row(50, 5), row(60, 5, false), row(50, 7)], true), { k: '50', r: '7' });
+  assert.equal(T.bestSet([row(50, 5, false)], true), null);
+  const D = withLogs(
+    logOf('2026-11-02', 0, [ex(BENCH, [row(40, 8)])]),
+    logOf('2026-12-07', 0, [ex(BENCH, [row(42.5, 6)]), ex('Deadlift', [row(100, 5)])]),
+    logOf('2026-12-14', 0, [ex(BENCH, [row(42.5, 6), row(45, 6)])]),
+    logOf('2026-12-15', 4, [ex('Plank', [row('', 40)], { time: true })]),
+  );
+  assert.deepEqual(T.bests(D)[BENCH], { k: '45', r: '6', date: '2026-12-14', time: false, weighted: true });
+  assert.equal(T.bests(D).Plank.weighted, false);
+  const month = T.monthBests(D, '2026-12-25');
+  assert.deepEqual(month.map((m) => [m.name, m.k, m.previous.k]), [[BENCH, '45', '42.5']]);
+  assert.deepEqual(T.monthBests(D, '2027-01-01'), []);
+});
+
+test('history works for retired exercises and totals add up', () => {
+  const D = withLogs(
+    logOf('2026-12-07', 0, [ex('Old machine', [row(20, 10), row(25, 10), row(30, 10, false)]), ex('Old hold', [row('', 30)], { time: true })]),
+    logOf('2026-12-14', 0, [ex('Old machine', [row('27,5', 10)])]),
+  );
+  D.logs.rubbish = 1;
+  D.logs['2026-12-15_0'] = { ex: 'broken' };
+  const h = T.exerciseHistory(D, 'Old machine');
+  assert.deepEqual(h.map((x) => [x.date, x.best.k, x.sets]), [['2026-12-14', '27,5', 1], ['2026-12-07', '25', 2]]);
+  assert.deepEqual(T.loggedExercises(D), ['Old hold', 'Old machine']);
+  assert.equal(T.exerciseHistory(D, 'Old hold')[0].time, true);
+  assert.deepEqual(T.pastWorkouts(D).map((w) => [w.key, w.done, w.total]), [['2026-12-14_0', 1, 1], ['2026-12-07_0', 3, 4]]);
+  assert.deepEqual(T.totals(D), { days: 2, workouts: 2, sets: 4, reps: 30, seconds: 30, volume: 725 });
+});
+
+/* Backups */
+
+const sample = () => {
+  const D = withLogs(T.buildLog(emptyData(), '2026-12-14', 0, 1765700000000));
+  D.logs['2026-12-14_0'].ex[0] = ex(BENCH, [{ ...row(40, 8), extra: [1] }, { ...row(40, 8), half: true }], { mystery: 'x' });
+  D.logs['2026-12-14_0'].feeling = { good: true };
+  D.body['2026-12-14'] = { k: '80.5', fat: '', device: 'scale' };
+  D.profile = { ft: '5', inch: '10', dob: '1990-02-28', eyes: 'brown' };
+  D.draft = { k: '80.' };
+  D.stars = [26, 999];
+  D.mealSwaps = { 6: 2 };
+  D.future = { nested: [null, { a: 1 }] };
+  return D;
+};
+const read = (D) => readBackup(JSON.stringify({ setform: 1, data: D }));
+const broken = (change) => { const D = sample(); change(D); return read(D); };
+
+test('backup round trip is lossless', () => {
+  const D = sample();
+  const text = exportText(D);
+  assert.equal(JSON.parse(text).setform, 1);
+  const out = readBackup(`\uFEFF${text}\n`);
+  assert.deepEqual(out.data, D);
+  assert.deepEqual(out.warnings, []);
+  assert.deepEqual(out.summary, { workouts: 1, sets: 2, checkins: 1, meals: 2, from: '2026-12-14', to: '2026-12-14' });
+  assert.equal(fileName('2026-12-25'), 'setform-backup-2026-12-25.json');
+  for (const other of [D, { rev: 4, dirty: false, data: D }]) assert.deepEqual(readBackup(JSON.stringify(other)).data, D);
+});
+
+test('backup: old types are tidied and oddities kept with a warning', () => {
+  const out = broken((D) => {
+    D.mealSwaps = { 6: '2', 19: 1 };
+    D.logs['2026-12-14_0'].ex[0].rows[0] = { k: 40, r: 8, ok: true };
+    D.logs['2026-12-14_0'].ex[0].rows[1].k = 'forty';
+    D.logs['2026-12-15_12'] = logOf('2026-12-15', 12, [ex('Retired', [row(1, 1)])]);
+    D.timer = { end: Date.now() + 60000, key: '2026-12-14_0' };
+  });
+  assert.ok(out.ok, out.error);
+  assert.deepEqual(out.data.mealSwaps, { 6: 2, 19: 1 });
+  assert.deepEqual(out.data.logs['2026-12-14_0'].ex[0].rows[0], { k: '40', r: '8', ok: true });
+  assert.equal(out.data.logs['2026-12-14_0'].ex[0].rows[1].k, 'forty');
+  assert.ok(out.data.logs['2026-12-15_12']);
+  assert.equal(out.data.timer, null);
+  assert.equal(out.warnings.length, 3);
+});
+
+test('backup: only a running v2 timer survives', () => {
+  const timer = { v: 2, kind: 'rest', key: '2026-12-14_0', ex: 0, set: 0, name: BENCH, side: 1, sides: 1, halfway: false, total: 90, end: Date.now() + 60000 };
+  assert.deepEqual(broken((D) => { D.timer = timer; }).data.timer, timer);
+  assert.equal(broken((D) => { D.timer = { ...timer, end: 5 }; }).data.timer, null);
+});
+
+test('backup: invalid files are refused with a reason', () => {
+  const bad = [
+    '', 'hello', '[]', '{}', 'null', '{"setform":2,"data":{"plan":[]}}', '{"setform":1}', '{“setform”:1}',
+    '{"setform":1,"data":{"logs":{},"plan":[0,1,2,3,4,5,6],"__proto__":{"x":1}}}',
+    `{"logs":{},"plan":[0,1,2,3,4,5,6],"x":${'['.repeat(100)}${']'.repeat(100)}}`,
+    `"${'x'.repeat(6e6)}"`,
+  ].map(readBackup);
+  const change = [
+    (D) => { D.plan = [0, 0, 2, 3, 4, 5, 6]; },
+    (D) => { D.plan = [0, 1, 2]; },
+    (D) => { D.logs = []; },
+    (D) => { D.logs['2026-02-30_0'] = D.logs['2026-12-14_0']; },
+    (D) => { D.logs['2026-12-14_0'].ex = {}; },
+    (D) => { D.logs['2026-12-14_0'].ex[0].rows[0].k = '-5'; },
+    (D) => { D.logs['2026-12-14_0'].ex[0].rows[0].r = {}; },
+    (D) => { D.logs['2026-12-14_0'].ex[0].rows[0].ok = 'yes'; },
+    (D) => { D.body['2026-12-14'].fat = '140'; },
+    (D) => { D.body.yesterday = { k: '80', fat: '' }; },
+    (D) => { D.stars = ['soup']; },
+    (D) => { D.mealSwaps = { 6: 'two' }; },
+  ].map(broken);
+  for (const r of [...bad, ...change]) {
+    assert.equal(r.ok, false);
+    assert.ok(r.error.length > 15 && !/could not be read\. Nothing/.test(r.error), r.error);
+  }
+  assert.equal({}.x, undefined);
+});
+
+/* Store */
+
+test('store: saves, reloads and keeps unknown fields', () => {
+  const area = new FakeStorage();
+  const a = started(area);
+  assert.equal(a.status.state, 'ok');
+  assert.equal(area.length, 0, 'nothing is written until something changes');
+  let calls = 0;
+  const stop = a.subscribe(() => { calls += 1; });
+  assert.equal(a.update((D) => { D.future = { a: 1 }; }), true);
+  stop();
+  a.update((D) => { D.stars.push(6); });
+  assert.equal(calls, 1);
+  assert.equal(saved(area).rev, 2);
+  assert.equal(saved(area).schema, 2);
+  area.setItem(KEY, JSON.stringify({ ...saved(area), wrapperExtra: 7 }));
+  const b = started(area);
+  assert.deepEqual(b.data.future, { a: 1 });
+  b.update(() => {});
+  assert.equal(saved(area).wrapperExtra, 7);
+});
+
+test('store: migrates the old record and leaves it in place', () => {
+  const D = sample();
+  D.logs['2026-12-14_0'].ex[0].rows[0].k = 40;
+  D.timer = { end: 1 };
+  const old = JSON.stringify({ rev: 9, dirty: true, data: D });
+  const area = new FakeStorage({ [LEGACY_KEY]: old });
+  const s = started(area);
+  assert.equal(area.getItem(LEGACY_KEY), old);
+  assert.equal(s.data.logs['2026-12-14_0'].ex[0].rows[0].k, '40');
+  assert.equal(s.data.timer, null);
+  assert.deepEqual(saved(area).data, s.data);
+
+  const bad = new FakeStorage({ [LEGACY_KEY]: '{oops' });
+  const t = started(bad);
+  assert.equal(t.status.state, 'recovered');
+  t.update(() => {});
+  assert.equal(bad.getItem(LEGACY_KEY), '{oops');
+});
+
+test('store: a damaged record is kept and the recovery copy opened', () => {
+  const area = new FakeStorage({ [KEY]: '{broken', [RECOVERY_KEY]: JSON.stringify({ savedAt: 'x', reason: 'r', data: sample() }) });
+  const s = started(area);
+  assert.equal(s.status.state, 'recovered');
+  assert.deepEqual(s.data.stars, [26, 999]);
+  const copies = () => [...area.map.keys()].filter((k) => k.startsWith(CORRUPT_PREFIX));
+  assert.equal(copies().length, 1);
+  assert.equal(area.getItem(copies()[0]), '{broken');
+  assert.equal(started(area).status.state, 'ok');
+
+  const partial = new FakeStorage({ [KEY]: JSON.stringify({ rev: 3, data: { ...sample(), plan: [1] } }) });
+  const p = started(partial);
+  assert.equal(p.status.state, 'recovered');
+  assert.deepEqual(p.data.plan, DEFAULT_PLAN);
+  assert.ok(p.data.logs['2026-12-14_0']);
+});
+
+test('store: a damaged record is not overwritten when there is no room to copy it', () => {
+  const text = `{broken${'x'.repeat(500)}`;
+  const area = new FakeStorage({ [KEY]: text }, 700);
+  const s = started(area);
+  assert.equal(s.update((D) => { D.sound = false; }), false);
+  assert.equal(area.getItem(KEY), text);
+  area.limit = Infinity;
+  assert.equal(s.update(() => {}), true);
+  assert.equal(saved(area).data.sound, false);
+});
+
+test('store: keeps working when full, then saves once there is room', () => {
+  const area = new FakeStorage({ [KEY]: JSON.stringify({ rev: 1, data: sample() }) });
+  const s = started(area);
+  area.limit = 0;
+  assert.equal(s.update((D) => { D.stars = [1]; }), false);
+  assert.equal(s.status.state, 'full');
+  assert.deepEqual(s.data.stars, [1]);
+  assert.equal(started(area).status.state, 'full');
+  assert.deepEqual(started(area).data.stars, [26, 999], 'still readable when full');
+  area.limit = Infinity;
+  assert.equal(s.update(() => {}), true);
+  assert.equal(s.status.state, 'ok');
+  assert.deepEqual(saved(area).data.stars, [1]);
+});
+
+test('store: works in memory when storage is blocked', () => {
+  const blocked = () => { throw new Error('denied'); };
+  const s = started({ getItem: blocked, setItem: blocked, removeItem: blocked, length: 0 });
+  assert.equal(s.status.state, 'unavailable');
+  assert.equal(s.update((D) => { D.sound = false; }), false);
+  assert.equal(s.data.sound, false);
+  s.replace(sample(), 'import');
+  assert.deepEqual(s.data.stars, [26, 999]);
+  s.restoreRecovery();
+  assert.equal(s.data.sound, false);
+});
+
+test('store: follows other tabs without losing either side', () => {
+  const area = new FakeStorage();
+  const handlers = {};
+  const a = started(area, { addEventListener: (type, fn) => { handlers[type] = fn; } });
+  const b = started(area);
+  b.update((D) => { D.stars = [6]; });
+  handlers.storage({ key: KEY });
+  assert.deepEqual(a.data.stars, [6]);
+  // Even if the event was missed, the next change builds on the newer data.
+  b.update((D) => { D.stars.push(19); });
+  a.update((D) => { D.sound = false; });
+  assert.deepEqual([saved(area).rev, saved(area).data.stars, saved(area).data.sound], [3, [6, 19], false]);
+  area.removeItem(KEY);
+  handlers.storage({ key: null });
+  assert.deepEqual(a.data.stars, [6, 19]);
+});
+
+test('store: unsaved work wins over another tab, whose version is set aside', () => {
+  const area = new FakeStorage();
+  const a = started(area);
+  const b = started(area);
+  area.limit = 0;
+  assert.equal(a.update((D) => { D.stars = [1]; }), false);
+  area.limit = Infinity;
+  b.update((D) => { D.stars = [2]; });
+  assert.equal(a.update(() => {}), true);
+  assert.deepEqual(saved(area).data.stars, [1]);
+  assert.deepEqual(a.recovery().data.stars, [2]);
+});
+
+test('store: replacing keeps a recovery copy that can be restored', () => {
+  const area = new FakeStorage();
+  const s = started(area);
+  s.update((D) => { D.stars = [6]; });
+  assert.equal(s.recovery(), null);
+  assert.equal(s.replace(sample(), 'Before import'), true);
+  assert.equal(s.recovery().reason, 'Before import');
+  assert.deepEqual(s.recovery().data.stars, [6]);
+  assert.equal(s.restoreRecovery(), true);
+  assert.deepEqual(s.data.stars, [6]);
+  assert.deepEqual(s.recovery().data.stars, [26, 999]);
+
+  area.limit = 10;
+  assert.equal(s.replace(emptyData(), 'x'), false);
+  assert.deepEqual(s.data.stars, [6], 'nothing is replaced without a recovery copy');
+});

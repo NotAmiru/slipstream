@@ -1,0 +1,115 @@
+import { store } from './store.js';
+import { todayStr } from './dates.js';
+import { h, icon, mark, btn, clear, toast, empty } from './ui.js';
+
+const TABS = [
+  ['overview', 'Overview'], ['gym', 'Gym'], ['home', 'Home'], ['food', 'Food'], ['body', 'Body'], ['history', 'History']
+];
+const VIEWS = {
+  overview: () => import('./views/overview.js'), plan: () => import('./views/plan.js'),
+  gym: () => import('./views/workout.js'), home: () => import('./views/workout.js'),
+  food: () => import('./views/food.js'), body: () => import('./views/body.js'), history: () => import('./views/history.js')
+};
+const main = document.getElementById('main'), nav = document.getElementById('nav'), banners = document.getElementById('banners');
+let cleanup, seq = 0, shown = '', day = todayStr();
+
+const route = () => {
+  const [path, q = ''] = location.hash.replace(/^#\/?/, '').split('?');
+  const parts = path.split('/').filter(Boolean).map(p => { try { return decodeURIComponent(p); } catch { return p; } });
+  const tab = VIEWS[parts[0]] ? parts[0] : 'overview';
+  const params = VIEWS[parts[0]] ? parts.slice(1) : [];
+  params.query = new URLSearchParams(q);
+  params.tab = tab;
+  return { tab, params };
+};
+const ctx = {
+  store, today: () => todayStr(),
+  go(hash) { if (location.hash === hash) render(true); else location.hash = hash; },
+  refresh: () => render(false)
+};
+
+function buildNav() {
+  nav.append(
+    h('a', { class: 'brand', href: '#/overview', 'aria-label': 'Setform, overview' }, mark(38), h('span', { class: 'wordmark' }, 'Setform')),
+    h('ul', null, TABS.map(([id, label]) => h('li', null, h('a', { href: `#/${id}`, dataset: { tab: id } }, icon(id, 23), h('span', null, label))))));
+  // Tapping the current tab returns to its starting screen.
+  nav.addEventListener('click', e => { const a = e.target.closest('a'); if (a && a.getAttribute('href') === location.hash) render(true); });
+}
+async function render(navigated) {
+  const mine = ++seq, { tab, params } = route(), y = scrollY;
+  const active = tab === 'plan' ? 'overview' : tab;
+  for (const a of nav.querySelectorAll('[data-tab]')) a.dataset.tab === active ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current');
+  document.body.dataset.tab = tab;
+  let view;
+  try {
+    view = await VIEWS[tab]();
+    if (mine !== seq) return;
+    runCleanup();
+    const root = h('div', { class: `view view-${tab}` });
+    cleanup = view.render(root, params, ctx);
+    clear(main, root);
+  } catch (err) {
+    console.error(err);
+    if (mine !== seq) return;
+    clear(main, h('div', { class: 'view' }, h('h1', { tabindex: '-1' }, 'This screen did not open'),
+      h('p', null, 'Your records are still saved on this device. Try again, or open another tab.'),
+      btn('Try again', { kind: 'primary', onclick: () => location.reload() })));
+  }
+  const title = main.querySelector('h1');
+  document.title = tab === 'overview' || !title ? 'Setform' : `${title.textContent} · Setform`;
+  if (navigated) { scrollTo(0, 0); if (shown) title?.focus({ preventScroll: true }); } else scrollTo(0, y);
+  shown = location.hash;
+}
+function runCleanup() { try { cleanup?.(); } catch (e) { console.error(e); } cleanup = null; }
+
+// ---- Banners: storage trouble, offline, update ready ----
+const notes = new Map();
+export function banner(id, content) {
+  content ? notes.set(id, content) : notes.delete(id);
+  clear(banners, [...notes.values()]);
+}
+const note = (kind, ico, text, ...acts) => h('div', { class: `banner ${kind}`, role: kind === 'error' ? 'alert' : null }, icon(ico, 20), h('p', null, text), acts);
+let lastState;
+function storageBanner() {
+  const s = store.status;
+  if (s.state === lastState) return;
+  lastState = s.state;
+  banner('storage', s.state === 'ok' ? null : note(s.state === 'recovered' ? 'info' : 'error', 'warn', s.message,
+    h('a', { class: 'link', href: '#/plan/backup' }, 'Back up now')));
+}
+async function platform() {
+  const { initPwa } = await import('./pwa.js');
+  initPwa({
+    onOffline: off => banner('offline', off ? note('info', 'offline', 'Offline. Logging still works and saves on this device.') : null),
+    onUpdate: apply => banner('update', note('info', 'download', 'A new version is ready. Your records stay as they are.',
+      h('button', { type: 'button', class: 'btn quiet small', onclick: apply }, 'Update')))
+  });
+}
+async function timers() {
+  const { initTimer } = await import('./timer.js');
+  initTimer(document.getElementById('dock'), ctx);
+}
+
+// ---- Start ----
+const st = store.init();
+buildNav();
+storageBanner();
+store.subscribe(storageBanner);
+document.getElementById('skip').addEventListener('click', () => (main.querySelector('h1') || main).focus());
+addEventListener('hashchange', () => render(true));
+// Coming back the next morning should show the new day.
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible' && todayStr() !== day) { day = todayStr(); render(false); }
+});
+// Hide the bottom bar while a phone keyboard is open.
+const typing = e => e.target.matches?.('input:not([type=checkbox]):not([type=radio]):not([type=file]),textarea');
+addEventListener('focusin', e => { if (typing(e)) document.body.classList.add('kb'); });
+addEventListener('focusout', e => { if (typing(e)) document.body.classList.remove('kb'); });
+// Keep content clear of the timer dock whatever its height.
+const dock = document.getElementById('dock');
+new ResizeObserver(() => document.documentElement.style.setProperty('--dock-h', `${dock.hidden ? 0 : dock.offsetHeight}px`)).observe(dock);
+
+if (!location.hash) history.replaceState(null, '', '#/overview');
+await render(true);
+timers().catch(e => { console.error(e); toast('Timers could not start. Reload to try again.', { kind: 'error' }); });
+platform().catch(e => console.error(e));

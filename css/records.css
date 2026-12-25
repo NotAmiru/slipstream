@@ -1,0 +1,121 @@
+/* Charts, Body and History */
+
+/* Charts */
+.chart { position: relative; color: var(--kind-ink); min-width: 0; }
+.chart-read { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 14px; color: var(--ink); min-height: 58px; }
+.chart-value { display: flex; align-items: baseline; gap: 6px; }
+.chart-value .num { font-size: 58px; letter-spacing: -.025em; font-style: italic; padding-right: .04em; }
+.chart-unit { font-size: 19px; font-weight: 700; color: var(--ink-2); } .chart-unit.tight { margin-left: -3px; font-size: 26px; } .chart-unit:empty { display: none; }
+.chart-note { font-size: 15px; font-weight: 600; color: var(--ink-2); }
+.chart.reading .chart-note { color: var(--ink); }
+.chart-plot { position: relative; height: 220px; margin-top: 10px; border-radius: 6px; touch-action: pan-y; -webkit-user-select: none; user-select: none; }
+.chart-plot[role=slider] { cursor: crosshair; }
+.chart.compact .chart-plot { height: 124px; margin-top: 6px; }
+.chart.compact .chart-value .num { font-size: 42px; } .chart.compact .chart-read { min-height: 42px; }
+.chart-plot svg { position: absolute; inset: 0; }
+.ex-trend .chart-value .num { font-size: 42px; } .ex-trend .chart-read { min-height: 42px; }
+.view .chart.single .chart-plot { height: 112px; }
+.chart-grid { stroke: var(--line); stroke-width: 1; }
+.chart-tick { fill: var(--ink-2); font: 500 12px var(--body); font-variant-numeric: tabular-nums; }
+.chart-line { fill: none; stroke: currentColor; stroke-width: 2.5; stroke-linejoin: round; stroke-linecap: round; }
+.chart-pt { fill: currentColor; stroke: var(--surface); stroke-width: 2; }
+.chart-end { fill: currentColor; stroke: var(--surface); stroke-width: 2; }
+.chart-cursor { stroke: var(--ink-2); stroke-width: 1; } .chart-dot { fill: var(--ink); stroke: var(--surface); stroke-width: 2; }
+.chart:not(.reading) :is(.chart-cursor, .chart-dot) { display: none; }
+
+/* Body */
+.body-grid, .hist, .ex-grid { display: grid; gap: var(--gap); grid-template-columns: minmax(0, 1fr); align-items: start; }
+.checkin-boxes { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.checkin-boxes .field:last-child { grid-column: 1 / -1; }
+.checkin-boxes .field .control input[inputmode] { min-height: 60px; font: 800 30px/1 var(--display); font-stretch: condensed; font-variant-numeric: tabular-nums; }
+.body-add .btn.primary { margin-top: 14px; }
+.checkin-note { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: -6px 0 8px; font-size: 15px; font-weight: 600; }
+.trend-head { margin-bottom: 14px; }
+.more { margin-top: 12px; }
+.checkin { padding: 9px 0; gap: 2px; }
+.checkin-date { display: flex; flex-wrap: wrap; gap: 0 10px; font-size: 14px; color: var(--ink-2); } .checkin-date b { color: var(--ink); }
+.checkin-values { display: flex; flex-wrap: wrap; gap: 4px 16px; margin-top: 4px; font-size: 25px; }
+.checkin-values .fat { color: var(--ink-2); }
+.about-boxes, .height { display: grid; gap: 14px 12px; }
+.height { grid-template-columns: repeat(2, minmax(0, 1fr)); margin: 0; padding: 0; border: 0; min-width: 0; }
+.age { margin-top: 6px; } .age:empty { display: none; }
+
+/* History: totals sit straight on the page as type, not in tiles */
+.totals { display: grid; gap: 14px; padding-bottom: 6px; }
+.total-hero { display: grid; gap: 4px; }
+.total-hero .num { font-size: 88px; line-height: .84; font-style: italic; letter-spacing: -.035em; white-space: nowrap; justify-self: start; margin-left: -.02em; }
+.total-hero small { font-size: .42em; letter-spacing: 0; }
+.total-label { font-size: 16px; font-weight: 650; }
+.total-facts { display: flex; flex-wrap: wrap; gap: 6px 20px; font-size: 16px; color: var(--ink-2); }
+.total-facts b { font-size: 27px; color: var(--ink); }
+.total-band { display: flex; gap: 6px; padding: 0 9px; overflow: hidden; }
+.total-band li { position: relative; flex: var(--n) 1 0; min-width: max-content; padding: 10px 17px 10px 14px; color: var(--on-kind); font-weight: 700; white-space: nowrap; }
+.total-band li::before { content: ""; position: absolute; inset: 0; background: var(--kind); transform: skewX(-20deg); }
+.total-band li:not([data-kind]) { color: var(--ink); } .total-band li:not([data-kind])::before { background: var(--sunk); }
+.total-band span { position: relative; } .total-band b { font-size: 27px; }
+
+.month + .month { margin-top: 22px; }
+.month > header { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; padding: 4px 2px 10px; }
+.month h2 span { color: var(--ink-2); }
+.month > .card { padding-block: 2px; }
+.workout summary { min-height: 66px; gap: 14px; padding: 8px 0; font-weight: 400; }
+.workout summary .grow { flex: 1; min-width: 0; display: grid; gap: 1px; }
+.workout-day { position: relative; flex: none; width: 50px; padding-left: 16px; }
+.workout-day::before { content: ""; position: absolute; left: 3px; top: -3px; bottom: -3px; width: 7px; background: var(--kind); transform: skewX(-20deg); }
+.workout:not([data-kind]) .workout-day::before { background: var(--control); }
+.workout-day b { font-size: 29px; }
+.workout summary .ico { color: var(--ink-2); transition: transform .18s var(--ease); } .workout[open] summary .ico { transform: rotate(180deg); }
+.workout-body { padding: 0 0 16px; }
+.lifts li { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; column-gap: 16px; }
+.lifts li + li { border-top: 1px solid var(--line); }
+.lifts a { display: inline-block; padding: 11px 0; font-weight: 600; text-decoration-color: var(--control); text-underline-offset: 4px; }
+.lifts small, .lift small { font-size: 14px; font-weight: 500; color: var(--ink-2); }
+.sets { font-variant-numeric: tabular-nums; color: var(--ink-2); padding: 0 0 10px; }
+.workout-acts { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 12px; }
+.find { margin-bottom: 6px; }
+.lift .grow { display: grid; } .lift strong { font-weight: 650; }
+.lift-best { flex: none; font-size: 21px; } .lift .ico { color: var(--ink-2); }
+.none:not(:empty) { padding: 12px 0; color: var(--ink-2); }
+.hist[data-show="workouts"] .hist-exercises, .hist[data-show="exercises"] .hist-workouts { display: none; }
+
+/* One exercise */
+.back { justify-self: start; margin-bottom: -6px; }
+.record { padding: var(--pad); border-radius: var(--r); background: var(--sunk); color: var(--ink); }
+.record[data-kind] { background: var(--kind); color: var(--on-kind); }
+.record-label { font-weight: 700; } .record-date { font-weight: 600; font-size: 15px; }
+.record-set { margin: 12px 0 14px; font-size: clamp(64px, 23vw, 112px); line-height: .86; font-style: italic; letter-spacing: -.03em; }
+.record-set small { font-size: .36em; letter-spacing: 0; } .record-set span { font-size: .62em; white-space: nowrap; }
+.session-best { font-size: 23px; } .session .meta { margin-top: 4px; }
+.session-date { flex: none; font-size: 14px; color: var(--ink-2); }
+.tag { display: inline-block; margin-left: 10px; padding: 4px 8px; border-radius: 5px; background: var(--solid); color: var(--on-solid); font: 700 12px/1.2 var(--body); letter-spacing: 0; vertical-align: 3px; }
+
+@media (min-width: 700px) {
+  .chart-value .num { font-size: 84px; } .chart-read { min-height: 84px; } .chart-plot { height: 280px; }
+  .trend-head .seg { max-width: 300px; width: 100%; }
+  .total-hero { grid-template-columns: auto 1fr; align-items: end; gap: 16px; }
+  .total-label { max-width: 9em; text-wrap: balance; padding-bottom: 2px; line-height: 1.2; }
+  .total-facts { gap: 6px 32px; } .total-facts b { font-size: 34px; }
+  .body-list ul { display: grid; grid-template-columns: 1fr 1fr; column-gap: 44px; } .body-list li:nth-child(2) { border-top: 0; }
+  .hist-tabs { max-width: 340px; width: 100%; }
+}
+@media (min-width: 700px) and (max-width: 959px) {
+  .body-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .body-trend { grid-column: 1 / -1; } .body-add { grid-area: 2 / 1; } .body-list { grid-area: 3 / 1 / auto / -1; } .body-about { grid-area: 2 / 2; height: 100%; }
+}
+@media (min-width: 960px) {
+  .body-grid { grid-template-columns: minmax(0, 1.75fr) minmax(300px, 1fr); }
+  .body-trend { grid-area: 1 / 1 / span 2; height: 100%; } .body-add { grid-area: 1 / 2; } .body-about { grid-area: 2 / 2; } .body-list { grid-area: 3 / 1 / auto / -1; }
+  /* The plot takes whatever height the two cards beside it need. */
+  .body-trend, .body-trend > div, .body-trend .chart { display: flex; flex-direction: column; } .body-trend > div, .body-trend .chart, .body-trend .chart-plot { flex: 1; } .body-trend .is-empty { justify-content: center; }
+
+  .hist-tabs { display: none; }
+  .hist { grid-template-columns: minmax(0, 1.35fr) minmax(330px, 1fr); margin-top: 12px; }
+  .hist > section { display: block !important; }
+  .hist-exercises { margin-top: 42px; }
+  .ex-grid { grid-template-columns: minmax(0, 1.25fr) minmax(330px, 1fr); }
+  .record { grid-area: 1 / 1; } .ex-trend { grid-area: 2 / 1 / span 2; position: sticky; top: 30px; } .ex-sessions { grid-area: 1 / 2 / span 3; }
+  .ex-grid { grid-template-rows: auto auto 1fr; }
+  .record-set { font-size: clamp(80px, 9vw, 128px); }
+}
+@media (hover: hover) { .lifts a:hover, .lift:hover strong { text-decoration: underline; text-decoration-thickness: 2px; } }
+@media (forced-colors: active) { .total-band li::before, .workout-day::before { forced-color-adjust: none; } }
