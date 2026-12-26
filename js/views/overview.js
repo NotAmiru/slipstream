@@ -1,10 +1,10 @@
 // Overview: the week as a loaded barbell, today's workout, then the week, eight weeks, weight, bests and a meal.
-import { h, icon, mark, card, empty, plural } from '../ui.js';
+import { h, icon, card, empty, plural } from '../ui.js';
 import { weightChart } from '../charts.js';
 import { mealIdea } from '../foodlogic.js';
-import { KIND_LABEL, allWorkouts, kindOf, workoutOf } from '../programme.js';
+import { KIND_LABEL, kindOf, workoutOf } from '../programme.js';
 import { fmt, weekDays, weekStart, isDate } from '../dates.js';
-import { getLog, pastWorkouts, pidFor, planOf, progress, versions, weekSummary, eightWeeks, streak, monthBests, num } from '../training.js';
+import { pickToday, pastWorkouts, pidFor, planOf, versions, weekSummary, eightWeeks, streak, monthBests, num } from '../training.js';
 
 const link = (D, pid, date, today) => `#/${kindOf(D, pid)}/${pid}${date === today ? '' : `?date=${date}`}`;
 const NEVER = '\u2013';
@@ -14,9 +14,8 @@ export function render(root, params, ctx) {
   root.append(
     h('div', { class: 'stage-space' }),
     h('header', { class: 'ov-head thru' },
-      h('div', { class: 'brand' }, mark(36), h('span', { class: 'wordmark' }, 'Setform')),
       h('div', { class: 'ov-when' }, h('h1', { tabindex: '-1' }, 'Overview'), h('p', null, fmt(today, 'long'))),
-      h('a', { class: 'btn small quiet ov-edit', href: '#/plan' }, icon('sliders', 20), 'Edit plan')),
+      h('a', { class: 'iconbtn bare ov-edit', href: '#/plan', 'aria-label': 'Edit plan', title: 'Edit plan' }, icon('sliders', 22))),
     todayPart(D, today),
     h('div', { class: 'ov-more' }, weekPart(D, today, week), weeksPart(D, today), weightPart(D), bestsPart(D, today), mealPart(D, today) ?? ''));
   const stop = loadBar(ctx, week, today);
@@ -60,16 +59,6 @@ function readWeek(D, today) {
 }
 
 /* Today */
-
-/** Whatever was started today, unfinished work first; otherwise the plan. */
-function pickToday(D, today) {
-  const planned = pidFor(D, today);
-  const started = allWorkouts(D, { archived: true }).map(({ id }) => ({ pid: id, log: getLog(D, today, id) })).filter(x => x.log)
-    .map(x => ({ ...x, ...progress(x.log, x.pid, D), at: new Date(x.log.started ?? 0).getTime() || 0 }));
-  const rank = x => (x.state === 'resume' ? 2 : x.state === 'review' ? 1 : 0);
-  started.sort((a, b) => rank(b) - rank(a) || b.at - a.at);
-  return { planned, pick: started[0] ?? { pid: planned, log: null, ...progress(null, planned, D) } };
-}
 
 /** Breaks a title into the two most even lines, so it can be set as large as the longer one allows. */
 function twoLines(title) {

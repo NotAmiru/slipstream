@@ -19,9 +19,14 @@ const steps = (...items) => h('ol', { class: 'plan-steps' }, items.map(i => h('l
 export function render(root, params, ctx) {
   const { store } = ctx;
   const week = weekEditor(ctx), mine = ownCard(ctx), sound = soundCard(store), backup = backupCard(ctx, () => sync()), privacy = privacyCard(store);
-  const sync = () => { week.sync(); mine.sync(); sound.sync(); backup.sync(); privacy.sync(); };
+  // The planned week as a full bar: changing a day changes its plate.
+  const load = () => ({ days: planOf(store.data).map(id => ({ kind: workoutOf(store.data, id).kind, done: true })) });
+  ctx.stage.show('week', load(), { size: 'half' });
+  let bar = JSON.stringify(load());
+  const sync = () => { const now = JSON.stringify(load()); if (now !== bar) { bar = now; ctx.stage.update(load()); } week.sync(); mine.sync(); sound.sync(); backup.sync(); privacy.sync(); };
   root.append(
-    h('header', { class: 'plan-head' },
+    h('div', { class: 'stage-space' }),
+    h('header', { class: 'plan-head thru' },
       h('a', { class: 'btn small quiet plan-back', href: '#/overview' }, icon('left', 20), 'Overview'),
       h('h1', { tabindex: '-1' }, 'Edit plan')),
     h('div', { class: 'plan-cols' },

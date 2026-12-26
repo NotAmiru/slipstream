@@ -1,4 +1,4 @@
-// Original icons on a 24 grid: solid shapes for the six places, lines for actions. icon(name) returns an SVG element, hidden from assistive tech.
+// Original icons on a 24 grid: solid shapes for places, lines for actions. icon(name) returns an SVG element, hidden from assistive tech.
 const solid = d => `<path fill="currentColor" stroke="none" fill-rule="evenodd" d="${d}"/>`;
 const P = {
   overview: solid('M3 3h8.4v18H3zM13.6 3H21v7.4h-7.4zM13.6 12.6H21V21h-7.4z'),
@@ -7,6 +7,7 @@ const P = {
   food: solid('M4 2.5h2v5h1.3v-5h2v5h1.3v-5h2v6.2c0 1.7-1 3-2.7 3.5V21.5H6.7v-9.3C5 11.7 4 10.4 4 8.7zM20.5 2.5v19h-3.2v-6.3h-2.5c0-6 1.7-11.2 5.7-12.7z'),
   body: solid('M12 1.8a2.9 2.9 0 1 1 0 5.8 2.9 2.9 0 0 1 0-5.8zM4.6 8.8h14.8v3h-3.7v10.4h-3V16.4h-1.4v5.8h-3V11.8H4.6z'),
   history: solid('M12 2.5a9.5 9.5 0 1 1 0 19 9.5 9.5 0 0 1 0-19zm-1.4 4v6.3l4.5 2.8 1.5-2.4-3.2-2V6.5z'),
+  progress: solid('M3.4 13.5h4.4V21H3.4zM9.8 8.5h4.4V21H9.8zM16.2 3h4.4v18h-4.4z'),
   check: '<path d="m5 12.6 4.6 4.6L19.4 7"/>',
   plus: '<path d="M12 5v14M5 12h14"/>', minus: '<path d="M5 12h14"/>',
   close: '<path d="m6 6 12 12M18 6 6 18"/>',

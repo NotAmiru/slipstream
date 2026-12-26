@@ -2,7 +2,7 @@
 import { h, icon, btn, iconBtn, extLink, pageHead, card, clear, empty, plural, announce, toast } from '../ui.js';
 import { MEALS } from '../meals.js';
 import {
-  TYPES, SORTS, findMeal, resolveMeal, variant, swapIndex, isSaved, toggleSaved, selectSwap, listMeals, delta, timeText, steps,
+  TYPES, SORTS, findMeal, resolveMeal, variant, swapIndex, isSaved, toggleSaved, selectSwap, listMeals, delta, timeText, steps, kitFor,
 } from '../foodlogic.js';
 
 const DEFAULTS = { type: 'all', sort: 'default', saved: false, query: '' };
@@ -106,7 +106,7 @@ function fitName(el, { poster = false } = {}) {
   clear(el, lines.flatMap(({ text, size: s, stretch }, i) => [i > 0 && ' ', h('span', { class: 'fit', style: { 'font-size': `${s.toFixed(1)}px`, 'font-stretch': `${stretch.toFixed(1)}%` } }, text)]));
 }
 
-export function render(root, params, { store }) {
+export function render(root, params, { store, stage }) {
   const wide = matchMedia('(min-width: 1000px)');
   let open = findMeal(params[0])?.id ?? null; // chosen meal
   let shown = null; // meal in the detail pane, which on wide screens falls back to the first in the list
@@ -151,8 +151,9 @@ export function render(root, params, { store }) {
     h('div', { class: 'food-bar', role: 'group', 'aria-label': 'Filter and sort meals' }, typeCtl, sortCtl, savedCtl),
     h('div', { class: 'food-results' }, count, reset), list, none);
   const head = pageHead('Food');
+  head.classList.add('thru');
   const detail = h('section', { class: 'food-detail', 'aria-label': 'Meal details' });
-  root.append(head, listPane, detail);
+  root.append(h('div', { class: 'stage-space' }), head, listPane, detail);
 
   function setFilter(change) {
     Object.assign(filters, change);
@@ -273,7 +274,7 @@ export function render(root, params, { store }) {
   const focusMeal = () => detail.querySelector('h2')?.focus({ preventScroll: true });
 
   // ---- Detail ----
-  let update = null;
+  let update = null, staged = null;
   function paintDetail() {
     const id = open ?? (wide.matches ? visible()[0]?.id ?? null : null);
     root.toggleAttribute('data-open', open !== null);
@@ -285,6 +286,9 @@ export function render(root, params, { store }) {
       detail.scrollTop = 0;
     }
     detail.hidden = id === null;
+    const kit = kitFor(id);
+    if (kit !== staged) stage.show(kit, {}, { size: 'inset', immediate: staged !== null && !wide.matches });
+    staged = kit;
     update?.();
     markCurrent();
     document.title = `${open === null ? 'Food' : resolveMeal(store.data, open).title} · Setform`;

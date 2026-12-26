@@ -4,12 +4,13 @@ import { AREAS, allWorkouts, exerciseInfo, libraryName, ownWorkout, usedAt, work
 import {
   LIMITS, content, deleteWorkout, estimate, hasLogs, libraryEntry, nameTaken, ownExercises, plainText, problems, restoreWorkout, saveWorkout, tidyWorkout, typedEntry
 } from '../custom.js';
-import { planOf, setDay, versions } from '../training.js';
+import { bests, planOf, setDay, versions } from '../training.js';
 import { fmt, dayIndex, weekDays } from '../dates.js';
 import { clock } from '../timer.js';
+import { equipment } from './history.js';
 
 const SIDE = ', each side';
-const wide = matchMedia('(min-width: 1000px)');
+const wide = matchMedia('(min-width: 1400px)');
 const base = name => (name.endsWith(SIDE) ? name.slice(0, -SIDE.length) : name);
 const eachSide = name => name.endsWith(SIDE);
 const restText = s => (!s ? 'no rest' : s < 60 ? `${s} s rest` : `${clock(s)} rest`);
@@ -37,7 +38,7 @@ export function render(root, params, ctx) {
     if (!ownWorkout(store.data, id) || ownWorkout(store.data, id).archived) {
       const now = allWorkouts(store.data).findLast(w => w.own && versions(store.data, w.id).includes(Number(id)));
       if (!now) {
-        root.append(h('header', { class: 'plan-head' }, back(), h('h1', { tabindex: '-1' }, 'Workout not found')),
+        root.append(h('header', { class: 'plan-head alone' }, back(), h('h1', { tabindex: '-1' }, 'Workout not found')),
           h('p', null, 'It has been deleted, or it belongs to another device.'), h('div', null, h('a', { class: 'btn primary', href: '#/build' }, 'Build a workout')));
         return null;
       }
@@ -84,7 +85,7 @@ function builder(root, id, params, ctx) {
   const foot = h('div', { class: 'bd-foot' }), extra = h('div', { class: 'bd-extra' });
   const exercises = h('section', { class: 'card', 'aria-label': 'Exercises' }, h('header', { class: 'cardhead' }, h('h2', null, 'Exercises'), totals), list, error);
   const picker = wide.matches ? exercisePicker() : null;
-  root.append(h('header', { class: 'plan-head' }, back(), h('h1', { tabindex: '-1' }, id === null ? 'Build a workout' : 'Edit workout'), note),
+  root.append(h('div', { class: 'stage-space' }), h('header', { class: 'plan-head thru' }, back(), h('h1', { tabindex: '-1' }, id === null ? 'Build a workout' : 'Edit workout'), note),
     h('div', { class: 'bd-cols' },
       h('div', { class: 'bd-main' }, h('div', { class: 'bd-top' }, nameField, place), exercises, field('Warm-up', warm, { hint: 'Optional. Shown before your first set.' }), foot, extra),
       picker && h('section', { class: 'card bd-side', 'aria-label': 'Add exercises' }, h('header', { class: 'cardhead' }, h('h2', null, 'Add exercises')), picker.el)));
@@ -100,6 +101,16 @@ function builder(root, id, params, ctx) {
     const d = now();
     totals.textContent = d.exercises.length ? `${workoutFacts(d).replace(/^\d+ exercises?, /, '')}${d.warmup ? ', without the warm-up' : ''}` : '';
   }
+  /** The equipment for the open exercise, or else the last one in the list. */
+  let staged = '';
+  function paintStage() {
+    const { exercises: all, kind } = now(), e = all[opened?.i] ?? all.at(-1), info = e && (exerciseInfo(e.name) ?? { own: true });
+    const weighted = e && (info.own ? e.weighted : !e.time && !usedAt(e.name, 'home'));
+    const [model, params] = e ? equipment(e.name, weighted ? Number(bests(store.data)[e.name]?.k) || 20 : 0, info) : kind === 'home' ? ['mat', { progress: 1 }] : ['barbell', { kg: 20 }];
+    const at = model + kind;
+    if (at !== staged) ctx.stage.show(model, params, { kind, size: 'compact' });
+    staged = at;
+  }
   function paint() {
     const a = document.activeElement, f = root.contains(a) ? a.dataset.f : null, d = now(), none = !d.exercises.length;
     root.dataset.kind = d.kind;
@@ -110,7 +121,7 @@ function builder(root, id, params, ctx) {
     if (none) list.after(empty('No exercises yet', null, btn('Copy a workout', { ico: 'copy', class: 'small', 'data-f': 'copy', 'aria-haspopup': 'dialog', onclick: copySheet })));
     clear(foot, !wide.matches && btn('Add exercises', { kind: none ? 'kind' : 'quiet', ico: 'plus', 'data-f': 'add', 'aria-haspopup': 'dialog', onclick: addSheet }),
       btn(id === null ? 'Save workout' : 'Save changes', { kind: none ? 'quiet' : 'kind', 'data-f': 'save', onclick: save }));
-    paintTotals(); paintNote();
+    paintTotals(); paintNote(); paintStage();
     if (f && !root.contains(document.activeElement)) focus(f);
   }
   const focus = f => root.querySelector(`[data-f="${f}"]`)?.focus({ preventScroll: true });
@@ -333,7 +344,8 @@ function saved(root, id, ctx) {
   const days = h('ul', { class: 'bd-days' });
   const long = Math.max(...w.title.split(' ').map(x => x.length));
   root.dataset.kind = w.kind;
-  root.append(h('header', { class: 'plan-head' }, back(), h('h1', { tabindex: '-1', class: long > 11 || w.title.length > 24 ? 'long' : null }, w.title),
+  ctx.stage.show('trophy', { kind: w.kind }, { kind: w.kind, size: 'compact' });
+  root.append(h('div', { class: 'stage-space' }), h('header', { class: 'plan-head thru' }, back(), h('h1', { tabindex: '-1', class: long > 11 || w.title.length > 24 ? 'long' : null }, w.title),
     h('p', { class: 'meta' }, `${status ? 'Saved. ' : ''}${workoutFacts(w)}.${why}`)),
   h('div', { class: 'bd-cols' }, h('div', { class: 'bd-main' },
     h('a', { class: 'btn huge kind', href: `#/${w.kind}/${id}` }, 'Start workout'),

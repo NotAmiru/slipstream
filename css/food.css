@@ -6,6 +6,12 @@ body[data-tab="food"] .main { max-width: 1480px; }
 .view-food { gap: 20px; }
 .view-food > .pagehead h1 { font-size: min(6rem, 19vw); line-height: .8; font-stretch: 150%; letter-spacing: -.055em; }
 .food-list { min-width: 0; }
+/* The kitchen stands under the title, clear of it. On a phone the title goes when a meal is open. */
+.view-food > .stage-space { margin-bottom: -20px; }
+.view-food > .pagehead { position: absolute; top: 0; left: 0; right: 0; }
+body[data-tab="food"] .stage :is(canvas, .stage-art) { inset: var(--kit-top) 0 auto; height: calc(100% - var(--kit-top)); }
+body[data-tab="food"] { --kit-top: calc(var(--sat) + 28px + min(4.6rem, 14.6vw)); }
+body[data-tab="food"]:has([data-open]) { --kit-top: calc(var(--sat) + 52px); }
 
 /* One row of controls, set as a ruled strip */
 .view-food .food-search { display: block; margin-bottom: 14px; }
@@ -56,7 +62,7 @@ body[data-tab="food"] .main { max-width: 1480px; }
 .food-nav { display: flex; align-items: center; justify-content: space-between; }
 .food-nav .food-back { padding-left: 12px; }
 .food-nav .iconbtn { position: static; background: var(--sunk); }
-.food-top { padding-top: 26px; }
+.food-top { padding-top: 12px; }
 .food-name .fit { line-height: .9; }
 .food-about { margin-top: 18px; }
 .food-lede { max-width: 58ch; margin-top: 6px; color: var(--ink-2); }
@@ -128,6 +134,8 @@ body[data-tab="food"] .main { max-width: 1480px; }
 
 @media (max-width: 999px) {
   .view-food[data-open] .food-list { display: none; }
+  .view-food[data-open] .food-nav { position: absolute; top: 0; left: 0; right: 0; pointer-events: none; } .view-food[data-open] .food-nav > * { pointer-events: auto; }
+  .view-food[data-open] .food-detail { container-type: normal; } .view-food[data-open] :is(.food-slab, .food-body) { container-type: inline-size; }
   .view-food[data-open] > .pagehead { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); }
   .view-food:not([data-open]) .food-detail { display: none; }
 }
@@ -144,10 +152,16 @@ body[data-tab="food"] .main { max-width: 1480px; }
 
 /* Desktop: the menu on the left, the open meal as a full-height sheet beside it */
 @media (min-width: 1000px) {
+  /* The equipment for the open meal heads the menu column instead of taking a pane of its own */
+  body[data-tab="food"].has-stage { --stage-w: 0px; --stage-h: clamp(250px, 34vh, 380px); --wide: min(1480px, 100% - var(--sal) - var(--sar) - var(--rail) - 96px); --kit-top: calc(40px + min(6rem, 6.4vw)); }
+  body[data-tab="food"]:has([data-open]) { --kit-top: calc(40px + min(6rem, 6.4vw)); }
+  body[data-tab="food"] .main { margin: 0 auto; }
+  body[data-tab="food"] .stage { position: absolute; top: auto; height: var(--stage-h); width: max(330px, (var(--wide) - 56px) * 4 / 11); left: calc(var(--sal) + var(--rail) + 48px + (100% - var(--sal) - var(--sar) - var(--rail) - 96px - var(--wide)) / 2); }
+  .view-food > .stage-space { display: block; grid-column: 1; grid-row: 1; height: calc(var(--stage-h) - 40px); margin: 0; }
   .view-food { grid-template-columns: minmax(330px, 4fr) minmax(0, 7fr); grid-template-rows: auto 1fr; gap: 22px 56px; align-items: start; }
-  .view-food > .pagehead { grid-column: 1; }
+  .view-food > .pagehead { position: static; grid-column: 1; grid-row: 1; align-self: start; }
   .view-food > .pagehead h1 { font-size: min(7rem, 7.2vw); }
-  .food-list { grid-column: 1; }
+  .food-list { grid-column: 1; grid-row: 2; }
   .meal { padding-left: 22px; }
   .meal h2 { font-size: 1.875rem; }
   .meal-desc { -webkit-line-clamp: 1; }

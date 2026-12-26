@@ -101,6 +101,7 @@ wrapper, the raw old localStorage record `{rev,dirty,data}`, or bare D)
 
 Each view exports `render(root, params, ctx)`; fill `root`, return an optional cleanup function.
 `params` = path parts after the tab plus `params.query` (URLSearchParams). `ctx` = `{store, go(hash), refresh(), today()}`.
+The bar has four tabs. Workout holds `gym` and `home`, Progress holds `history` and `body`: `#/workout` and `#/progress` are replaced by the screen last used there today (else the planned workout's kind, or History). Every older address still works.
 Routes: `#/overview #/gym[/pid] #/home[/pid] (?date=YYYY-MM-DD) #/food[/mealId] #/body #/history[/encoded exercise name] #/plan
 #/build (?kind=gym|home) #/build/id #/build/id/saved`.
 Views update in place rather than re-rendering while a user types.

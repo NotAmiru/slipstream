@@ -512,13 +512,16 @@ try {
   const stageShown = (page) => page.evaluate(() => !document.getElementById('stage').hidden);
   const drawsIn = async (page, ms) => { const n = await page.evaluate(() => gpu.draws); await sleep(ms); return await page.evaluate(() => gpu.draws) - n; };
 
-  await step('stage: one canvas for the whole visit, hidden and still where it is not used', async () => {
+  /** Waits for the slow drift after a model arrives to end. */
+  const comesToRest = async (page) => { for (let i = 0; i < 60; i += 1) if (await drawsIn(page, 300) === 0) return true; return false; };
+
+  await step('stage: one canvas for the whole visit, on every tab and still once it has arrived', async () => {
     const page = await open('#/overview', { data: rich(), init: watchGpu, reducedMotion: false });
     await page.waitFor(() => gpu.draws > 0, { timeout: 20000 });
-    for (const [tab, used] of [['food', false], ['gym', true], ['body', false], ['history', true], ['plan', false], ['home', true]]) {
+    for (const [tab, rests] of [['food', true], ['gym', false], ['body', true], ['history', false], ['plan', true], ['home', false]]) {
       await go(page, `#/${tab}`);
-      assert.equal(await stageShown(page), used, tab);
-      if (!used) { await sleep(100); assert.equal(await drawsIn(page, 300), 0, `${tab} draws nothing`); }
+      assert.equal(await stageShown(page), true, tab);
+      if (rests) assert.ok(await comesToRest(page), `${tab} comes to rest`);
     }
     const tabs = ['overview', 'gym', 'food', 'history', 'home', 'body'];
     const hop = (last) => page.evaluate(async (list, end) => {
@@ -527,8 +530,8 @@ try {
     }, tabs, last);
     await hop('#/food');
     await page.waitFor('.view-food');
-    await sleep(200);
-    assert.deepEqual([await stageShown(page), await drawsIn(page, 400), await page.evaluate(() => document.querySelectorAll('.view').length)], [false, 0, 1]);
+    assert.ok(await comesToRest(page));
+    assert.deepEqual([await stageShown(page), await drawsIn(page, 400), await page.evaluate(() => document.querySelectorAll('.view').length)], [true, 0, 1]);
     const still = await page.evaluate(() => gpu.draws);
     await page.evaluate(() => { location.hash = '#/gym'; });
     await page.waitFor('.view-gym');

@@ -175,3 +175,13 @@ test('wording helpers', () => {
   assert.deepEqual([5, 60, 70, 190].map(F.duration), ['5 min', '1 hr', '1 hr 10 min', '3 hr 10 min']);
   assert.equal(F.steps(F.findMeal(41).method).length, 8);
 });
+
+test('every meal has equipment to show, and only real meals are listed for it', async () => {
+  const src = await (await import('node:fs/promises')).readFile(new URL('../js/foodlogic.js', import.meta.url), 'utf8');
+  const kit = src.slice(src.indexOf('KIT'), src.indexOf('export const kitFor') > 0 ? src.indexOf('export const kitFor') : src.indexOf('kitFor'));
+  const ids = (kit.match(/\d+/g) ?? []).map(Number), real = new Set(MEALS.map((m) => m.id));
+  assert.ok(ids.length > 20);
+  assert.equal(new Set(ids).size, ids.length, 'a meal is listed twice');
+  assert.deepEqual(ids.filter((id) => !real.has(id)), []);
+  for (const m of MEALS) assert.ok(['fryer', 'tray', 'pot', 'pan', 'kitchen'].includes(F.kitFor(m.id)));
+});

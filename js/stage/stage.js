@@ -2,14 +2,15 @@
 //   const stage = createStage(canvas, { onFail });
 //   stage?.show('barbell', { kg: 62.5 });
 // Models: week {days:[{kind,done,today}]}, barbell {kg}, dumbbell {kg}, stack {kg,step,max}, mat {progress},
-// ring {fraction,kind}, bar {}, trophy {kind}. The canvas needs a CSS size; its background stays transparent.
+// ring {fraction,kind}, bar {}, trophy {kind}, scale {value,unit}, and for the kitchen fryer, pan, pot, tray, kitchen. The canvas needs a CSS size; its background stays transparent.
 import { Renderer, apply, frame, spinY } from './gl.js';
-import { MODELS, Spring } from './models.js';
-
+import { MODELS as GYM, Spring } from './models.js';
+import { HOUSEHOLD } from './household.js';
 import { platesFor } from '../plates.js';
 export { platesFor };
 
-const FOV = 0.42, OUT = 0.17, IN = 0.3, DRIFT = 9, TURNS = 2, TURNING = 18;
+const FOV = 0.42, OUT = 0.17, IN = 0.3, DRIFT = 9;
+const MODELS = { ...GYM, ...HOUSEHOLD };
 const TAU = Math.PI * 2, ease = (t) => 1 - (1 - t) ** 3;
 
 /** onFail(error) is called when 3D cannot start or cannot come back; the stage then does nothing. */
@@ -20,7 +21,7 @@ export function createStage(canvas, { onFail } = {}) {
   const calm = matchMedia('(prefers-reduced-motion: reduce)');
   const yaw = new Spring(0, 46, 11), leanX = new Spring(0, 90, 18), leanY = new Spring(0, 90, 18);
   let model = null, name = '', next = null, enter = 1, leave = 0; // 0..1
-  let raf = 0, last = 0, paused = false, seen = true, dead = false, dirty = false, idle = 0, spun = 0, moving = false;
+  let raf = 0, last = 0, paused = false, seen = true, dead = false, dirty = false, idle = 0, moving = false;
   let dpr = Math.min(2, devicePixelRatio || 1), slow = 0, drag = null, inertia = 0, swallow = false;
 
   const fail = (error) => { if (!dead) { dead = true; cancelAnimationFrame(raf); raf = 0; onFail?.(error); } };
@@ -32,15 +33,17 @@ export function createStage(canvas, { onFail } = {}) {
 
   function fit() {
     const w = Math.round(canvas.clientWidth * dpr), h = Math.round(canvas.clientHeight * dpr);
-    if (w && h && (canvas.width !== w || canvas.height !== h)) { canvas.width = w; canvas.height = h; }
+    if (w && h && (canvas.width !== w || canvas.height !== h)) {
+      canvas.width = w; canvas.height = h;
+      if (next) begin(next); // the new screen's canvas is another size: go straight to its model rather than let the old one jump
+    }
     return w > 0 && h > 0;
   }
 
   function draw() {
     if (!model || dead || renderer.gl.isContextLost() || !fit()) return false;
     let drift = 0;
-    if (model.spin) drift = ease(Math.min(1, spun / TURNING)) * TAU * TURNS;
-    else if (idle < DRIFT) drift = Math.sin(idle / DRIFT * TAU) * 0.055 * Math.sin(idle / DRIFT * Math.PI);
+    if (idle < DRIFT) drift = Math.sin(idle / DRIFT * TAU) * 0.055 * Math.sin(idle / DRIFT * Math.PI);
     const swing = (1 - ease(enter)) * 0.32 - leave * leave * 0.18;
     const root = spinY(model.yaw + yaw.at + leanX.at + drift + swing, model.pivot, 0, 0);
     const points = model.points().map((p) => apply(root, p));
@@ -53,7 +56,7 @@ export function createStage(canvas, { onFail } = {}) {
   function begin({ name: to, params, immediate }) {
     const now = immediate || calm.matches;
     model = new MODELS[to](platesFor); name = to; next = null; leave = 0; enter = now ? 1 : 0;
-    yaw.set(0, true); inertia = 0; idle = now ? DRIFT : 0; spun = now ? TURNING : 0;
+    yaw.set(0, true); inertia = 0; idle = now ? DRIFT : 0;
     model.set(params, now);
   }
 
@@ -77,7 +80,7 @@ export function createStage(canvas, { onFail } = {}) {
     } else busy = yaw.step(dt) || busy;
     for (const s of [leanX, leanY]) busy = s.step(dt) || busy;
     if (!calm.matches && !drag?.on) {
-      if (model?.spin ? spun < TURNING : idle < DRIFT) { idle += dt; spun += dt; busy = true; }
+      if (idle < DRIFT) { idle += dt; busy = true; }
     }
     draw(); moving = busy;
     if (busy && !raf && !dead) raf = requestAnimationFrame(tick); else if (!raf) last = 0;
@@ -118,7 +121,7 @@ export function createStage(canvas, { onFail } = {}) {
   const restored = () => { try { renderer.setup(); wake(); } catch (error) { fail(error); } };
   const visible = () => (document.hidden ? sleep() : dirty || unsettled() ? wake() : undefined);
   const unsettled = () => !!model && (moving || !!next || enter < 1 || idle < DRIFT);
-  const settle = () => { if (calm.matches) { idle = DRIFT; spun = TURNING; } wake(); };
+  const settle = () => { if (calm.matches) idle = DRIFT; wake(); };
 
   const stage = {
     /** Frames drawn so far. */

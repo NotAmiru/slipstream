@@ -319,7 +319,7 @@ journey('it all works offline', async (open) => {
 });
 
 journey('keyboard only, on a desktop', async (open) => {
-  const p = await open('#/build', { width: 1280, height: 800, touch: false });
+  const p = await open('#/build', { width: 1440, height: 900, touch: false });
   const tabTo = async (ok) => { for (let i = 0; i < 60; i++) { await p.press('Tab'); if (await p.evaluate(ok)) return; } assert.fail('never reached'); };
   await tabTo(() => document.activeElement.id === 'bd-name'); await p.evaluate(() => 0);
   for (const c of 'Keys') await p.press(c);

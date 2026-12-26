@@ -1,5 +1,5 @@
 // History: all-time totals, past workouts and the best set of every session.
-import { h, btn, clear, confirmDialog, icon, pageHead, plural, segmented, toast } from '../ui.js';
+import { h, btn, clear, confirmDialog, icon, pageHead, progressPlaces, plural, segmented, toast } from '../ui.js';
 import { fmt, weekStart } from '../dates.js';
 import { fit, shortDate, tidy, trendChart } from '../charts.js';
 import { infoFor, kindOf, ownGear } from '../programme.js';
@@ -39,7 +39,7 @@ function duration(s) {
 }
 
 /** What to put on the stage for an exercise at a weight. Names decide, so retired and swapped lifts work too. */
-function equipment(name, kg, info) {
+export function equipment(name, kg, info) {
   const own = info?.own && ownGear(name, kg > 0);
   if (own && own !== 'stack') return [own, own === 'mat' ? { progress: 1 } : own === 'bar' ? {} : { kg: own === 'barbell' ? Math.max(kg, 20) : kg }];
   const barbell = /barbell|deadlift|trap bar|hip thrust/i;
@@ -71,7 +71,7 @@ function list(root, ctx) {
   const past = pastWorkouts(store.data);
   if (!past.length) {
     ctx.stage.show('barbell', { kg: 20 }, { size: 'half' });
-    root.append(h('div', { class: 'stage-space' }), h('div', { class: 'hist-hero thru' }, pageHead('History'),
+    root.append(h('div', { class: 'stage-space' }), progressPlaces('history'), h('div', { class: 'hist-hero thru' }, pageHead('History'),
       h('p', { class: 'hist-first' }, 'Nothing on the bar yet.')),
     h('p', { class: 'hist-lead' }, 'Tick your first set and the workout, the weight and your best set are kept here.'),
     h('div', { class: 'hist-go' }, h('a', { class: 'btn primary huge', href: '#/gym' }, 'Go to Gym'), h('a', { class: 'btn quiet huge', href: '#/home' }, 'Go to Home')));
@@ -83,7 +83,7 @@ function list(root, ctx) {
   const workouts = h('section', { class: 'hist-workouts', 'aria-label': 'Past workouts' });
   const exercises = h('section', { class: 'hist-exercises', 'aria-label': 'Exercises' });
   const panels = h('div', { class: 'hist', 'data-show': state.tab }, workouts, exercises);
-  root.append(h('div', { class: 'stage-space' }), sum,
+  root.append(h('div', { class: 'stage-space' }), progressPlaces('history'), sum,
     segmented('Show', [{ value: 'workouts', label: 'Workouts' }, { value: 'exercises', label: 'Exercises' }], state.tab,
       v => { state.tab = v; panels.dataset.show = v; }, { class: 'hist-tabs' }), panels);
 

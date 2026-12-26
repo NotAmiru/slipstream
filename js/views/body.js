@@ -1,5 +1,5 @@
 // Body: dated weight and body fat check-ins, the trend, height and date of birth.
-import { h, announce, btn, card, clear, confirmDialog, field, iconBtn, num, pageHead, plural, segmented, sheet, toast } from '../ui.js';
+import { h, announce, btn, card, clear, confirmDialog, field, iconBtn, num, pageHead, progressPlaces, plural, segmented, sheet, toast } from '../ui.js';
 import { fmt, isDate } from '../dates.js';
 import { shortDate, tidy, weightChart } from '../charts.js';
 
@@ -101,11 +101,20 @@ export function render(root, params, ctx) {
   if (!restored) pending.date = ctx.today();
   const dropDraft = D => { delete D.draft.date; delete D.draft.k; delete D.draft.fat; };
   const form = boxes(pending, { today: ctx.today(), stepFrom: () => series(store.data, 'k')[0]?.value ?? null, oninput: v => {
-    note.hidden = true;
+    note.hidden = true; weigh(v);
     store.update(D => {
       if (has(v.k) || has(v.fat)) Object.assign(D.draft, v); else dropDraft(D);
     });
   } });
+  /** The scale reads what is being typed, or else the latest figure for the trend on show. */
+  let staged = false;
+  function weigh(v) {
+    const typed = num(v.k), last = key => series(store.data, key)[0]?.value;
+    const fat = !typed && (measure === 'fat' || last('k') === undefined) && last('fat') !== undefined, value = typed || last(fat ? 'fat' : 'k');
+    const params = { value: value ? value.toFixed(1) : '', unit: fat ? '%' : 'kg' };
+    if (staged) ctx.stage.update(params); else ctx.stage.show('scale', params, { size: 'compact' });
+    staged = true;
+  }
   const note = h('div', { class: 'checkin-note', hidden: !restored },
     h('p', null, `Not saved yet${pending.date === ctx.today() ? '' : `, from ${shortDate(pending.date, 'short')}`}`),
     btn('Clear', { kind: 'plain', class: 'small', onclick: () => { store.update(dropDraft); form.set({ date: ctx.today(), k: '', fat: '' }); note.hidden = true; form.el.querySelector('input').focus(); } }));
@@ -220,7 +229,7 @@ export function render(root, params, ctx) {
       ? weightChart(points[m], { unit: m === 'k' ? 'kg' : '%', label: NAMES[m], table: false, skyline: true })
       : [h('p', { class: 'body-first' }, 'Step on the scales.'), h('p', { class: 'body-lead' }, 'Your first weight starts the line. Each one after that shows which way it is going.')]);
     bw.classList.toggle('is-new', !any);
-    clear(which, both > 0 && segmented('Show trend for', [{ value: 'k', label: 'Weight' }, { value: 'fat', label: 'Body fat' }], key, m => { measure = m; draw(m); }));
+    clear(which, both > 0 && segmented('Show trend for', [{ value: 'k', label: 'kg', aria: 'Weight, kg' }, { value: 'fat', label: '%', aria: 'Body fat, %' }], key, m => { measure = m; draw(m); weigh(form.read()); }));
     draw(key); form.canStep();
   }
   function paintList(focusAt) {
@@ -239,7 +248,7 @@ export function render(root, params, ctx) {
     if (focusAt) list.querySelectorAll('.checkin')[focusAt]?.querySelector('button').focus({ preventScroll: true });
   }
   const paint = () => {
-    if (root.isConnected) { paintTrend(); paintList(); }
+    if (root.isConnected) { paintTrend(); paintList(); weigh(form.read()); }
     // Another tab's save can replace this screen while a dialog or an undo is still open over it.
     else if (/^#\/body\b/.test(location.hash)) ctx.refresh();
   };
@@ -280,11 +289,15 @@ export function render(root, params, ctx) {
         h('div', { class: 'height' }, ftF, inF), h('div', { class: 'dob' }, dobF, age)));
   }
 
-  bw.append(pageHead('Body', { actions: which }), trend,
+  bw.append(trend,
     h('form', { class: 'body-add', novalidate: true, 'aria-label': 'New check-in', onsubmit: add },
       h('h2', null, 'New check-in'), note, form.el, btn('Save check-in', { kind: 'primary', type: 'submit', class: 'huge' })));
-  root.append(bw, h('div', { class: 'body-more' }, list, profile()));
+  const head = pageHead('Body', { actions: which });
+  head.classList.add('thru');
+  head.prepend(progressPlaces('body'));
+  root.append(h('div', { class: 'stage-space' }), head, bw, h('div', { class: 'body-more' }, list, profile()));
   paintTrend(); paintList();
+  weigh(pending);
   // Another tab or a restored backup changed the data underneath this screen.
   return store.subscribe((D, info) => { if (info?.source === 'external' || info?.source === 'replace') ctx.refresh(); });
 }

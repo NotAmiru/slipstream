@@ -9,6 +9,7 @@ const PALETTE = {
   gym: ['#f26b21', '#a83c0a', '#ffd9c2'],
   home: ['#12958a', '#0a5f58', '#c4ece7'],
   done: ['#f26b21', '#a83c0a', '#ffd9c2'],
+  things: ['#8b8c92', '#4a4b50', '#d9d9dc'],
   empty: ['currentColor', 'currentColor', 'currentColor'],
 };
 
@@ -90,9 +91,17 @@ function done() {
     + `<path d="M137 109L152 124L181 93" stroke="var(--a2)" stroke-width="10" stroke-linecap="round" stroke-linejoin="round"/>`);
 }
 
-const PIECES = { gym, home, empty, done };
+/** A bathroom scale seen from the front and above. */
+const scale = () => svg('things', '<path d="M84 58H236L272 170H48Z" fill="var(--a1)" stroke="var(--a1)" stroke-width="16" stroke-linejoin="round"/>'
+  + '<path d="M42 178H278" stroke="var(--a2)" stroke-width="12" stroke-linecap="round"/><rect x="118" y="62" width="84" height="30" rx="6" fill="var(--a2)"/>'
+  + '<path d="M104 112L92 156M216 112L228 156" stroke="var(--a3)" stroke-width="30" stroke-linecap="round"/>');
+/** A lidded pot. */
+const kitchen = () => svg('things', '<path d="M60 116H40M260 116H280" stroke="var(--a2)" stroke-width="16" stroke-linecap="round"/><path d="M62 96H258L246 184Q244 196 232 196H88Q76 196 74 184Z" fill="var(--a1)"/>'
+  + '<path d="M58 88Q70 54 160 50Q250 54 262 88Z" fill="var(--a3)"/><path d="M54 92H266" stroke="var(--a2)" stroke-width="8" stroke-linecap="round"/><rect x="142" y="28" width="36" height="16" rx="8" fill="var(--a2)"/>');
 
-/** kind: 'gym' | 'home' | 'empty' | 'done'. Scales to its container and never touches the viewBox edge. */
+const PIECES = { gym, home, empty, done, scale, kitchen };
+
+/** kind: 'gym' | 'home' | 'empty' | 'done' | 'scale' | 'kitchen'. Scales to its container and never touches the viewBox edge. */
 export function art(kind) {
   return (PIECES[kind] ?? empty)();
 }

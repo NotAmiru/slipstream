@@ -42,6 +42,10 @@ export function pageHead(title, { meta, actions } = {}) {
     h('div', null, h('h1', { tabindex: '-1' }, title), meta && h('p', { class: 'meta' }, meta)),
     actions && h('div', { class: 'pagehead-actions' }, actions));
 }
+/** Links between two screens that share a tab. here: the one on show; small: icons only on a phone. */
+export const places = (label, options, here, { small = false } = {}) => h('nav', { class: `places${small ? ' small' : ''}`, 'aria-label': label },
+  options.map(([id, name]) => h('a', { href: `#/${id}`, 'data-place': id, 'aria-current': id === here ? 'page' : null }, small && icon(id, 20), h('span', null, name))));
+export const progressPlaces = here => places('Progress', [['history', 'History'], ['body', 'Body']], here);
 /** Card with an h2. */
 export function card(title, { meta, class: cls = '', actions, id } = {}, ...kids) {
   return h('section', { class: `card ${cls}`, id, 'aria-label': title || null },

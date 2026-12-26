@@ -1,5 +1,5 @@
 // Gym and Home. One exercise fills the screen, with the weight in your hands on the stage.
-import { h, icon, btn, iconBtn, clear, sheet, toast, confirmDialog, extLink, announce, plural, num } from '../ui.js';
+import { h, icon, btn, iconBtn, clear, sheet, toast, confirmDialog, extLink, announce, plural, num, places } from '../ui.js';
 import { fmt, isDate, weekDays } from '../dates.js';
 import { allWorkouts, exerciseInfo, ownGear, ownInfo, ownWorkout, videoUrl, workoutOf } from '../programme.js';
 import {
@@ -122,7 +122,8 @@ export function render(root, params, ctx) {
   /* Page furniture */
 
   const title = h('h1', { tabindex: '-1' }), dayBtn = h('button', { type: 'button', class: 'wk-day', 'data-f': 'day', 'aria-haspopup': 'dialog', onclick: pickDay });
-  const top = h('header', { class: 'wk-top' }, title, dayBtn);
+  const where = places('Workouts', [['gym', 'Gym'], ['home', 'Home']], kind, { small: true });
+  const top = h('header', { class: 'wk-top' }, title, where, dayBtn);
   const timerBox = h('div', { class: 'wk-timer', hidden: true }), note = h('div', { class: 'wk-note', hidden: true }), plates = h('p', { class: 'wk-plates' });
   const hud = h('div', { class: 'wk-hud thru' }, note, timerBox, plates);
   const steps = h('nav', { class: 'wk-steps', 'aria-label': 'Exercises' });
@@ -134,7 +135,7 @@ export function render(root, params, ctx) {
   function paintTop() {
     clear(title, wide.matches ? [h('span', null, W.title), h('small', null, setCount())]
       : h('button', { type: 'button', class: 'wk-title', 'data-f': 'list', 'aria-haspopup': 'dialog', onclick: openList },
-        h('span', { class: W.title.length > 22 ? 'long' : null, style: { 'font-stretch': W.title.length > 15 ? '78%' : '115%' } }, W.title), icon('down', 20), h('small', null, setCount())));
+        h('span', { class: W.title.length > 22 ? 'long' : W.title.length > 15 ? 'mid' : null, style: { 'font-stretch': W.title.length > 15 ? '74%' : '84%' } }, W.title), icon('down', 20), h('small', null, setCount())));
     dayBtn.className = `wk-day${isToday ? '' : ' past'}`;
     dayBtn.setAttribute('aria-label', `Logging to ${isToday ? 'today, ' : ''}${fmt(date, 'long')}. Change day`);
     clear(dayBtn, icon('calendar', 19), h('span', null, isToday ? 'Today' : fmt(date, 'short')));

@@ -414,3 +414,13 @@ export function totals(D) {
   out.volume = Math.round(out.volume * 100) / 100;
   return out;
 }
+
+/** Whatever was started today, unfinished work first; otherwise the plan. */
+export function pickToday(D, today) {
+  const planned = pidFor(D, today);
+  const started = allWorkouts(D, { archived: true }).map(({ id }) => ({ pid: id, log: getLog(D, today, id) })).filter(x => x.log)
+    .map(x => ({ ...x, ...progress(x.log, x.pid, D), at: new Date(x.log.started ?? 0).getTime() || 0 }));
+  const rank = x => (x.state === 'resume' ? 2 : x.state === 'review' ? 1 : 0);
+  started.sort((a, b) => rank(b) - rank(a) || b.at - a.at);
+  return { planned, pick: started[0] ?? { pid: planned, log: null, ...progress(null, planned, D) } };
+}

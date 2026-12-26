@@ -147,7 +147,7 @@ const flows = [
     await sees(page, '−2.7 kg since 26 Oct', '.chart-note');
     await page.tap('.chart-plot');
     await page.waitFor('.chart.reading');
-    await press(page, 'Body fat', '[role=radio]');
+    await page.tap('.body-which [data-v="fat"], [role=radio][data-v="fat"]');
     await sees(page, '19.4 %', '.chart-value');
     await page.type('.about-boxes .height input', '12');
     await page.press('Tab');
@@ -201,7 +201,7 @@ const flows = [
   },
   (browser) => flow(browser, 'history, empty: points to Gym and Home', { hash: '#/history' }, async (page) => {
     await sees(page, 'Nothing on the bar yet', 'main');
-    assert.deepEqual(await page.evaluate(() => [...document.querySelectorAll('main a')].map((a) => a.getAttribute('href'))), ['#/gym', '#/home']);
+    assert.deepEqual(await page.evaluate(() => [...document.querySelectorAll('main :not(.places) > a')].map((a) => a.getAttribute('href'))), ['#/gym', '#/home']);
     await page.evaluate(() => { location.hash = '#/history/Plank'; });
     await sees(page, 'No sets logged', 'main');
   }),

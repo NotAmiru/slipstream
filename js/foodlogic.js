@@ -18,6 +18,16 @@ export const SORTS = [
 /** Accepts 26 or '26'. Null for retired or unknown IDs, which stay in the saved data untouched. */
 export const findMeal = (id) => (/^\d+$/.test(String(id)) && BY_ID.get(Number(id))) || null;
 
+/** What each meal is mainly cooked in, for the picture on its page. */
+const KIT = {
+  fryer: [26, 18, 115, 132, 135, 136, 137, 138],
+  tray: [23, 39, 104, 107, 109, 110, 113, 116, 126, 128, 129, 130, 131],
+  pot: [6, 12, 27, 29, 37, 38, 120, 121, 122, 123, 124, 125, 127, 134],
+  pan: [15, 19, 40, 41, 101, 103, 105, 106, 108, 111, 112, 114, 117, 118, 119, 133],
+};
+/** The stage model for a meal. The whole kitchen stands in when nothing is being cooked, or nothing fits. */
+export const kitFor = (id) => Object.keys(KIT).find((k) => KIT[k].includes(Number(id))) ?? 'kitchen';
+
 /** Selected swap, 1-based. 0 means the original recipe, including when the stored value is not usable. */
 export function swapIndex(D, id) {
   const i = Number(D?.mealSwaps?.[id]);

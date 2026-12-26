@@ -34,10 +34,6 @@ class Spring {
 }
 
 /* Artwork: red is paint, green is moulded in */
-const bars = (g, x, y, size) => { // the slanted bars of the icon, centred
-  const s = size / 56;
-  for (const k of [22, 38, 54]) { g.beginPath(); [[k, 69], [k + 14, 31], [k + 24, 31], [k + 10, 69]].forEach(([a, b], j) => g[j ? 'lineTo' : 'moveTo'](x + (a - 50) * s, y + (b - 50) * s)); g.fill(); }
-};
 const words = (g, text, x, y, size, weight = 800) => { g.font = `${weight} ${size}px ${FONT}`; g.textAlign = 'center'; g.textBaseline = 'alphabetic'; g.fillText(text, x, y + size * 0.36); };
 const curved = (g, text, c, r, size, at, track = 1.12) => {
   g.font = `800 ${size}px ${FONT}`;
@@ -55,14 +51,17 @@ const bolts = (g, c, r, size, n) => {
   g.fillStyle = '#f00';
 };
 
-function plateArt(R, kg, brand) {
+function plateArt(R, kg, plain) {
   const [radius, , hub] = plateSpec(kg);
-  return R.texture(`plate ${kg} ${brand}`, 1024, 1024, (g) => {
+  return R.texture(`plate ${kg} ${plain}`, 1024, 1024, (g) => {
     const s = 512 / radius, c = 512, inner = (hub + 0.014) * s, outer = (radius - radius * 0.14) * s, mid = (inner + outer) / 2, h = outer - inner;
-    if (brand) { for (const a of [0, Math.PI]) curved(g, 'SETFORM', c, mid, h * 0.62, a, 1.16); bars(g, c - mid, c, h * 0.78); bars(g, c + mid, c, h * 0.78); }
+    if (plain) { // four moulded grips
+      g.strokeStyle = '#0f0'; g.lineCap = 'round'; g.lineWidth = h * 0.3;
+      for (let k = 0; k < 4; k++) { g.beginPath(); g.arc(c, c, mid, k * Math.PI / 2 + 0.34, (k + 1) * Math.PI / 2 - 0.34); g.stroke(); }
+    }
     else if (radius < 0.12) for (const a of [0, Math.PI]) curved(g, `${label(kg)} KG`, c, mid, h * 0.86, a, 1.1);
     else {
-      curved(g, 'SETFORM', c, mid, h * 0.42, 0, 1.2); curved(g, 'KILOGRAMS', c, mid, h * 0.3, Math.PI, 1.25);
+      for (const a of [0, Math.PI]) curved(g, 'KILOGRAMS', c, mid, h * 0.3, a, 1.25);
       const t = label(kg), size = h * (t.length > 3 ? 0.44 : t.length > 2 ? 0.6 : 0.92);
       words(g, t, c - mid, c, size, 900); words(g, t, c + mid, c, size, 900);
     }
@@ -80,9 +79,9 @@ function plateMeshes(R, kg) {
 }
 
 /** One plate at x, turned by `turn` about the bar. */
-function plate(R, kg, x, { turn = 0, alpha = 1, colour, brand = false, rim } = {}) {
+function plate(R, kg, x, { turn = 0, alpha = 1, colour, plain = false, rim } = {}) {
   const [r, thick, hub, own, ink] = plateSpec(kg), mesh = plateMeshes(R, kg), m = place(x + thick / 2, 0, 0, 1, turn);
-  const decal = { mode: 1, sx: 0.5 / r, sy: 0.5 / r, tex: plateArt(R, kg, brand) }, col = colour ?? own;
+  const decal = { mode: 1, sx: 0.5 / r, sy: 0.5 / r, tex: plateArt(R, kg, plain) }, col = colour ?? own;
   return {
     items: [{ mesh: mesh.hub, m, ...STEEL, decal: { ...decal, paint: 0 }, alpha }, col ? { mesh: mesh.body, m, col, mat: RUBBER, decal, ink, rim, alpha } : { mesh: mesh.body, m, ...STEEL, col: CHROME.col, decal, ink, alpha }],
     discs: alpha > 0.6 ? [{ x, r, side: -1, col: col ?? CHROME.col, hub }, { x: x + thick, r, side: 1, col: col ?? CHROME.col, hub }] : [],
@@ -96,8 +95,7 @@ function bar(R) {
     { m, fade, ...CHROME, mat: [1, 0.2], mesh: R.mesh('neck', () => lathe([[-0.105, 0.0136, 0], [-0.03, 0.0136, 0]], { segments: 64 })) },
     { m, ...CHROME, mesh: R.mesh('flange', () => lathe([[-0.036, 0.013, 0], [-0.036, 0.027, 0.003], [-0.028, 0.0365, 0.004], [-0.001, 0.0365, 0.0025], [-0.001, 0.024, 0]], { segments: 96, sub: 0.004 })) },
     { m, ...CHROME, mat: [1, 0.13], mesh: R.mesh('sleeve', () => lathe([[-0.001, 0.025, 0], [L - 0.02, 0.025, 0.0004], [L - 0.0195, 0.0238, 0.0004], [L - 0.0165, 0.0238, 0.0004], [L - 0.016, 0.025, 0.0004], [L, 0.025, 0.003], [L, 0.0185, 0.0008], [L - 0.003, 0.0178, 0.0008], [L - 0.003, 0.0001, 0]], { segments: 96, sub: 0.01 })) },
-    { m: place(L - 0.0029), ...BLACK, shadow: false, mesh: R.mesh('cap', () => lathe([[0, 0.0172, 0], [0.0008, 0.0172, 0.0005], [0.0008, 0.0001, 0]], { segments: 48 })), ink: WHITE,
-      decal: { mode: 1, sx: 1 / 0.036, sy: 1 / 0.036, tex: R.texture('cap', 256, 256, (g) => bars(g, 128, 128, 150)) } },
+    { m: place(L - 0.0029), ...BLACK, shadow: false, mesh: R.mesh('cap', () => lathe([[0, 0.0172, 0], [0.0008, 0.0172, 0.0005], [0.0008, 0.0001, 0]], { segments: 48 })) },
   ];
 }
 
@@ -136,7 +134,7 @@ class Week {
       if (s.t > 0) {
         const tex = R.texture(`day ${s.day}`, 128, 128, (g) => words(g, s.day, 64, 64, 112, 800));
         // With plates further out already on, it appears in place rather than passing through them.
-        const p = plate(R, 25, x + slide(s.t, blocked ? 0.015 : travel(x, 0.054)), { colour: KIND[s.kind], brand: true, turn: (1 - s.t) * 0.5, alpha: clamp(s.t * (blocked ? 1.6 : 9)), rim: { at: 0.62, half: 0.0225, r: 0.225, tex } });
+        const p = plate(R, 25, x + slide(s.t, blocked ? 0.015 : travel(x, 0.054)), { colour: KIND[s.kind], plain: true, turn: (1 - s.t) * 0.5, alpha: clamp(s.t * (blocked ? 1.6 : 9)), rim: { at: 0.62, half: 0.0225, r: 0.225, tex } });
         parts.push({ x, items: p.items }); discs.push(...p.discs);
       }
       if (s.t < 1) {
@@ -200,7 +198,7 @@ class Dumbbell {
   scene(R) {
     const s = this.size.at, a = 0.07, L = 0.082, t = label(this.kg), hex = Array.from({ length: 6 }, (_, k) => { const q = (k + 0.5) / 6 * Math.PI * 2; return [Math.cos(q) * a / Math.cos(Math.PI / 6), Math.sin(q) * a / Math.cos(Math.PI / 6), 0.014]; });
     const head = R.mesh('hex', () => loft(hex, [[0, 0.5, 0], [0, 0.017, 0.004], [0.012, 0, 0.006], [L - 0.014, 0, 0.007], [L, 0.0165, 0.004], [L, 0.024, 0.0015], [L - 0.0022, 0.0265, 0.0015], [L - 0.0022, 0.5, 0]], { core: 0.0139, steps: 6 }));
-    const tex = R.texture(`bell ${t}`, 1024, 1024, (g) => { words(g, t, 512, 500, t.length > 4 ? 200 : t.length > 3 ? 236 : t.length > 2 ? 280 : 340, 800); words(g, 'KG', 512, 706, 92, 700); bars(g, 512, 300, 110); });
+    const tex = R.texture(`bell ${t}`, 1024, 1024, (g) => { words(g, t, 512, 500, t.length > 4 ? 200 : t.length > 3 ? 236 : t.length > 2 ? 280 : 340, 800); words(g, 'KG', 512, 706, 92, 700); });
     const y = a * s, items = [
       { m: place(0, y), ...KNURL, mesh: R.mesh('grip', () => lathe([[-0.058, 0.0148, 0], [-0.04, 0.0158, 0.05], [0, 0.0178, 0.09], [0.04, 0.0158, 0.05], [0.058, 0.0148, 0]], { segments: 72, sub: 0.004 })) },
     ], discs = [];
@@ -268,7 +266,7 @@ class Mat {
   scene(R) {
     const f = clamp(this.open.at), mesh = R.mesh('mat', () => mat(1.5, 0.61, 0.0105, f), f);
     return { items: [{ mesh, m: place(-0.75), col: [0.01, 0.075, 0.33], mat: [0, 0.6, 4], ink: [0.05, 0.2, 0.62],
-      decal: { mode: 3, sx: 1 / 1.5, sy: 1 / 0.61, tex: R.texture('mat', 1024, 416, (g, w, h) => { bars(g, 118, h / 2, 96); g.fillRect(24, 0, 5, h); g.fillRect(36, 0, 2, h); }) } }], discs: [] };
+      decal: { mode: 3, sx: 1 / 1.5, sy: 1 / 0.61, tex: R.texture('mat', 1024, 416, (g, w, h) => { g.fillRect(24, 0, 5, h); g.fillRect(36, 0, 2, h); }) } }], discs: [] };
   }
   points() { const x = 1.5 * clamp(this.open.at) - 0.75; return [...corners([-0.75, x], [0, 0.012], [-0.305, 0.305]), ...corners([x - 0.09, x + 0.09], [0.17], [-0.305, 0.305]), ...corners([(x - 0.75) / 2 - 0.4, (x - 0.75) / 2 + 0.4], [0], [0])]; }
 }
@@ -306,19 +304,20 @@ class PullUpBar {
       items.push({ m: place(s * 0.18), ...KNURL, mesh: R.mesh('hold', () => lathe([[-0.075, 0.016, 0], [0.075, 0.016, 0]], { segments: 72, sub: 0.02 })) });
     }
     items.push({ m: place(), ...CHROME, mat: [1, 0.24], mesh: R.mesh('rail', () => lathe([[-0.306, 0.0156, 0], [0.306, 0.0156, 0]], { segments: 72, sub: 0.03 })) });
-    items.push({ m: place(0, 0.09, -0.008), ...BLACK, mesh: R.mesh('beam', () => box(0.616, 0.05, 0.04, 0.004)), ink: WHITE, decal: { mode: 2, sx: 1 / 0.22, sy: 1 / 0.05, tex: R.texture('beam', 1024, 256, (g) => { bars(g, 190, 128, 120); words(g, 'SETFORM', 590, 128, 118, 800); }) } });
+    items.push({ m: place(0, 0.09, -0.008), ...BLACK, mesh: R.mesh('beam', () => box(0.616, 0.05, 0.04, 0.004)) });
     return { items, discs: [] };
   }
   points() { return [...corners([-0.375, 0.375], [0.128, -0.36], [-0.033, 0.033])]; }
 }
 
 class Trophy {
-  yaw = -0.95; pitch = 0.12; margin = [0.09, 0.07]; pivot = [0, 0, 0]; ground = -0.2252; spin = true; colour = RED;
+  yaw = -0.95; pitch = 0.12; margin = [0.09, 0.07]; pivot = [0, 0, 0]; ground = -0.2252; colour = RED;
   set({ kind = 'gym' } = {}) { this.colour = KIND[kind] ?? RED; }
   step() { return false; }
-  scene(R) { return plate(R, 25, -0.027, { colour: this.colour, brand: true }); }
-  points() { return [...circle(-0.027, 0.225, 20), ...circle(0.027, 0.225, 20)]; }
+  scene(R) { return plate(R, 25, -0.027, { colour: this.colour, plain: true }); }
+  /** Room for every angle, so that the view holds still while it turns. */
+  points() { return Array.from({ length: 12 }, (_, k) => k / 12 * Math.PI).flatMap((a) => circle(0, 0.2266, 16).map(([, y, z]) => [z * Math.sin(a), y, z * Math.cos(a)])); }
 }
 
 export const MODELS = { week: Week, barbell: Barbell, dumbbell: Dumbbell, stack: Stack, mat: Mat, ring: Ring, bar: PullUpBar, trophy: Trophy };
-export { Spring };
+export { Spring, BLACK, CHROME, FONT, STEEL, WHITE, circle, corners };

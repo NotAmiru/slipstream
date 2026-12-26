@@ -300,7 +300,7 @@ journey('sets can be added and removed, and a cleared workout comes back', async
   assert.deepEqual([D.logs[GYM], D.timer], [undefined, null]);
   await p.tap('.nav [data-tab="food"]');
   await p.waitFor('.view-food h1');
-  await p.tap('.nav [data-tab="gym"]');
+  await p.tap('.nav [data-tab="workout"]');
   await p.waitFor('.wk-focus h2');
   await p.tap('.toast-act');
   D = await saved(p);
@@ -573,13 +573,42 @@ journey('the timer is in one place at a time', async (open) => {
   await p.tap('.dock .t-info');
   await p.waitFor(() => /Lower body B/.test(document.querySelector('h1').innerText));
   assert.deepEqual(await where(), [true, false]);
-  await p.tap('.nav [data-tab="body"]');
-  await p.waitFor('.view-body h1');
+  await p.tap('.nav [data-tab="progress"]');
+  await p.waitFor('.view-history h1');
   assert.deepEqual(await where(), [false, true]);
   await p.tap('.dock .t-end');
-  await p.tap('.nav [data-tab="gym"]');
+  await p.tap('.nav [data-tab="workout"]');
   await p.waitFor('.wk-focus h2');
   assert.deepEqual(await where(), [false, false]);
+});
+
+journey('the time and its label sit in the middle of the dial', async (open) => {
+  for (const [width, height] of [[320, 640], [402, 874], [874, 402], [820, 1180]]) {
+    const p = await open('#/home/6', { at: SUN, width, height });
+    await p.tap(F('ex-2'));
+    await p.tap(act('start'));
+    await p.waitFor('.wk-timer .t-time');
+    const off = await p.evaluate(() => {
+      const dial = document.querySelector('#stage canvas, #stage .stage-art').getBoundingClientRect(), t = document.querySelector('.wk-timer .t-time').getBoundingClientRect(), b = document.querySelector('.wk-timer .t-info b').getBoundingClientRect();
+      return [(t.left + t.right - dial.left - dial.right) / 2, (t.top + b.bottom - dial.top - dial.bottom) / 2].map(Math.round);
+    });
+    assert.ok(off.every((n) => Math.abs(n) <= 3), `${width}x${height}: off by ${off}`);
+  }
+});
+
+journey('four tabs: Workout and Progress open the right screen and remember it', async (open) => {
+  const p = await open('#/gym', { at: SUN });
+  await p.evaluate(() => { location.hash = '#/overview'; }); await p.reload(); await p.waitFor('.view-overview h1');
+  assert.deepEqual(await p.evaluate(() => [...document.querySelectorAll('.nav [data-tab]')].map((a) => a.innerText.trim())), ['Overview', 'Workout', 'Food', 'Progress']);
+  const at = (hash) => p.waitFor((h) => location.hash === h && document.querySelector('.view h1'), { args: [hash] });
+  const on = () => p.evaluate(() => document.querySelector('.nav [aria-current]').dataset.tab);
+  await p.tap('.nav [data-tab="workout"]'); await at('#/home'); // Sunday is a home day
+  await p.tap('.places [data-place="gym"]'); await at('#/gym'); assert.equal(await on(), 'workout');
+  await p.tap('.nav [data-tab="progress"]'); await at('#/history');
+  await p.tap('.places [data-place="body"]'); await at('#/body'); assert.equal(await on(), 'progress');
+  await p.tap('.nav [data-tab="workout"]'); await at('#/gym');
+  await p.tap('.nav [data-tab="progress"]'); await at('#/body');
+  await p.evaluate(() => history.back()); await at('#/gym');
 });
 
 journey('a reload late in a stretch does not say swap again', async (open) => {
@@ -606,12 +635,12 @@ journey('midnight: a workout under way keeps its day, its timers and what was ty
   assert.deepEqual([Object.keys(D.logs), D.logs['2026-12-24_3'].ex[0].rows.map((r) => r.ok), D.timer.kind], [['2026-12-24_3'], [true, true, false], 'rest']);
   await p.tap('.nav [data-tab="overview"]');
   await p.waitFor('.view-overview h1');
-  await p.tap('.nav [data-tab="gym"]');
+  await p.tap('.nav [data-tab="workout"]');
   await p.waitFor(() => /Upper body B/.test(document.querySelector('h1').innerText));
   await p.advanceClock(8 * 3600000);
   await p.tap('.nav [data-tab="overview"]');
   await p.waitFor('.view-overview h1');
-  await p.tap('.nav [data-tab="gym"]');
+  await p.tap('.nav [data-tab="workout"]');
   await p.waitFor(() => /Lower body B/.test(document.querySelector('h1').innerText));
 });
 
@@ -641,7 +670,7 @@ journey('Gym and Home open what was started today, then the plan, then the next 
     const p = await open('#/gym', { at: `${at}T20:00:00`, data: { ...emptyData(), logs } });
     const title = (pid) => p.waitFor((t) => document.querySelector('h1').innerText.includes(t), { args: [WORKOUTS[pid].title] });
     await title(gym);
-    await p.tap('.nav [data-tab="home"]');
+    await p.tap('.places [data-place="home"]');
     await title(home);
   }
 });

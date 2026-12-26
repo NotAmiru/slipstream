@@ -84,21 +84,30 @@ h3 { font-size: 17px; line-height: 1.25; font-weight: 700; }
 body[data-stage="hero"].has-stage { --stage-h: clamp(300px, 52svh, 560px); }
 body[data-stage="half"].has-stage { --stage-h: clamp(220px, 38svh, 420px); }
 body[data-stage="compact"].has-stage { --stage-h: clamp(150px, 25svh, 260px); }
+body[data-stage="inset"].has-stage { --stage-h: clamp(210px, 32svh, 340px); }
 @media (max-width: 999px) and (max-height: 500px) { body[data-stage].has-stage { --stage-h: 200px; } }
+
+/* Two screens that share a tab */
+.places { display: inline-grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 2px; padding: 3px; border-radius: 26px; background: var(--sunk); }
+.places a { display: flex; align-items: center; justify-content: center; gap: 6px; min-height: 44px; min-width: 44px; padding: 0 16px; border-radius: 22px; font-weight: 700; font-size: 15px; text-decoration: none; color: var(--ink-2); }
+.places a[aria-current] { background: var(--solid); color: var(--on-solid); }
+.places.small a[data-place="gym"][aria-current] { background: var(--gym); color: var(--on-kind); } .places.small a[data-place="home"][aria-current] { background: var(--home); color: var(--on-kind); }
+@media (max-width: 999px) { .places.small a { padding: 0; } .places.small span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); } }
+@media (forced-colors: active) { .places a[aria-current] { outline: 3px solid Highlight; outline-offset: -3px; } }
 
 /* Navigation: thumb bar on phones, slim rail from 1000px */
 .nav { position: fixed; z-index: 40; left: 0; right: 0; bottom: 0; background: var(--bg); padding: 0 var(--sar) var(--sab) var(--sal); box-shadow: 0 -1px 0 var(--line); }
 .nav .brand { display: none; }
-.nav ul { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); max-width: 620px; margin: 0 auto; }
+.nav ul { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); max-width: 520px; margin: 0 auto; }
 .nav li a { --mw: 46px; --mh: 30px; position: relative; isolation: isolate; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; height: var(--nav-h); font-size: 12px; line-height: 16px; font-weight: 650; text-decoration: none; color: var(--ink-2); }
 .nav li a .ico { box-sizing: content-box; padding: calc((var(--mh) - 23px) / 2) 0; transition: color .16s var(--ease); }
 /* You are here: one slanted block from the mark, in the colour of the place */
 .nav li a::before { content: ""; position: absolute; z-index: -1; top: calc((var(--nav-h) - var(--mh) - 19px) / 2); left: calc(50% - var(--mw) / 2); width: var(--mw); height: var(--mh); border-radius: 5px; transform: skewX(-14deg) scaleX(.3); opacity: 0; background: var(--solid); transition: transform .16s var(--ease), opacity .1s; }
 .nav li a[aria-current] { color: var(--ink); } .nav li a[aria-current] .ico { color: var(--on-solid); }
 .nav li a[aria-current]::before { transform: skewX(-14deg); opacity: 1; }
-.nav li a[data-tab="gym"][aria-current]::before { background: var(--gym); }
-.nav li a[data-tab="home"][aria-current]::before { background: var(--home); }
-.nav li a:is([data-tab="gym"], [data-tab="home"])[aria-current] .ico { color: var(--on-kind); }
+body[data-tab="gym"] .nav li a[aria-current]::before { background: var(--gym); }
+body[data-tab="home"] .nav li a[aria-current]::before { background: var(--home); }
+body:is([data-tab="gym"], [data-tab="home"]) .nav li a[aria-current] .ico { color: var(--on-kind); }
 @media (max-width: 359px) { .nav li a { font-size: 11.5px; letter-spacing: -.015em; } }
 @media (max-width: 999px) and (max-height: 500px) { :root { --nav-h: 48px; } .nav li a { --mw: 42px; --mh: 28px; gap: 0; } .nav li a span { line-height: 14px; } .nav li a::before { top: calc((var(--nav-h) - var(--mh) - 14px) / 2); } }
 /* On their side there is room for the word beside the block */

@@ -134,9 +134,9 @@ const STATES = [
   { name: 'build-saved', data: () => own(), hash: '#/build/100/saved' },
   { name: 'build-saved-long', data: () => own(), hash: '#/build/101/saved' },
   { name: 'build-saved-word', data: () => own(), hash: '#/build/102/saved' },
-  { name: 'sheet-build-add', data: drafted, hash: '#/build', act: tap('[data-f="add"]'), sheet: true, below: 1000 },
-  { name: 'sheet-build-own', data: drafted, hash: '#/build', act: async (p) => { await p.click('[data-f="add"]'); await p.type('.bd-find input', 'wood chop'); await p.click('.bd-own'); }, sheet: true, below: 1000 },
-  { name: 'build-own-form', data: drafted, hash: '#/build', act: async (p) => { if (await p.evaluate(() => innerWidth >= 1000)) await p.click('.bd-own'); } },
+  { name: 'sheet-build-add', data: drafted, hash: '#/build', act: tap('[data-f="add"]'), sheet: true, below: 1400 },
+  { name: 'sheet-build-own', data: drafted, hash: '#/build', act: async (p) => { await p.click('[data-f="add"]'); await p.type('.bd-find input', 'wood chop'); await p.click('.bd-own'); }, sheet: true, below: 1400 },
+  { name: 'build-own-form', data: drafted, hash: '#/build', act: async (p) => { if (await p.evaluate(() => innerWidth >= 1400)) await p.click('.bd-own'); } },
   { name: 'sheet-build-copy', data: () => own(), hash: '#/build', act: tap('[data-f="copy"]'), sheet: true },
   { name: 'plan-own', data: drafted, hash: '#/plan' },
   { name: 'gym-own', data: () => own(), hash: '#/gym/100' },
@@ -341,7 +341,7 @@ function overStage() {
   if (!stage || !document.querySelector('#stage canvas')) return [];
   const out = [];
   for (const el of document.querySelectorAll('#main *, #banners *')) {
-    if (!el.checkVisibility({ visibilityProperty: true, opacityProperty: true }) || el.closest('.sr')) continue;
+    if (!el.checkVisibility({ visibilityProperty: true, opacityProperty: true }) || el.closest('.sr') || el.getBoundingClientRect().width <= 1) continue;
     const s = getComputedStyle(el);
     for (const n of el.childNodes) if (n.nodeType === 3 && n.data.trim()) {
       const range = document.createRange(); range.selectNodeContents(n);

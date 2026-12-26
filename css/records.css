@@ -40,8 +40,12 @@
 /* Body: the trend is the ground the check-in stands on */
 .view-body { --field: #0c0c0d; } @media (prefers-color-scheme: dark) { .view-body { --field: #212125; } }
 .bw { display: grid; margin-inline: calc(-1 * (var(--sal) + var(--pad))) calc(-1 * (var(--sar) + var(--pad))); }
-.bw > .pagehead, .body-trend .chart-read, .body-first, .body-lead { padding-inline: calc(var(--sal) + var(--pad)) calc(var(--sar) + var(--pad)); }
-.bw > .pagehead { align-items: center; padding-top: 0; min-height: 54px; }
+.body-trend .chart-read, .body-first, .body-lead { padding-inline: calc(var(--sal) + var(--pad)) calc(var(--sar) + var(--pad)); }
+/* The scale has the top of the screen; the title and the choice of trend lie over it. */
+.view-body > .pagehead { position: absolute; top: 0; left: 0; right: 0; align-items: center; padding-top: 0; min-height: 54px; } .view-body .body-which { pointer-events: auto; } .view-body > .pagehead > div:has(> h1) { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.view-history > .places { justify-self: start; } @media (max-width: 999px) { .view-history > .places { position: absolute; top: 0; left: 0; } }
+.view-body > .bw { margin-top: calc(-1 * var(--gap)); }
+@media (max-width: 999px) { body:is([data-tab="body"], [data-tab="history"]) .stage :is(canvas, .stage-art) { inset: calc(var(--sat) + 62px) 0 auto; height: calc(100% - var(--sat) - 62px); } }
 .body-which .seg button { padding-inline: 14px; white-space: nowrap; }
 .bw { grid-template-columns: minmax(0, 1fr); } .body-trend { min-width: 0; padding-top: 16px; }
 .skyline .chart-plot { height: 218px; }
@@ -120,8 +124,8 @@
 @media (max-width: 699px) { .bw:not(.is-new) .body-add h2 { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); } .is-new .body-add { padding-top: 24px; } }
 /* Wide enough for two: the field climbs the right-hand side and carries the form. */
 @media (min-width: 700px) {
-  .bw { grid-template: "head head" auto "trend add" 1fr / minmax(0, 1.7fr) minmax(calc(330px + var(--sar)), 1fr); }
-  .bw > .pagehead { grid-area: head; } .body-trend { grid-area: trend; pointer-events: none; display: flex; flex-direction: column; } .body-add { grid-area: add; align-self: end; padding-block: 28px; border-radius: var(--r) 0 0 0; }
+  .bw { grid-template: "trend add" 1fr / minmax(0, 1.7fr) minmax(calc(330px + var(--sar)), 1fr); }
+  .body-trend { grid-area: trend; pointer-events: none; display: flex; flex-direction: column; } .body-add { grid-area: add; align-self: end; padding-block: 28px; border-radius: var(--r) 0 0 0; }
   .body-trend .chart-plot { pointer-events: auto; }
   .body-trend .chart { flex: 1; display: flex; flex-direction: column; } .body-trend .chart-plot { flex: 1; min-height: 150px; }
   .is-new .body-trend { padding-bottom: 28px; }
@@ -131,9 +135,13 @@
 @media (min-width: 700px) and (max-width: 999px) { .checkin-weight .step { width: 52px; } .checkin-weight { gap: 8px; } }
 @media (min-width: 700px) and (max-width: 999px) and (min-height: 501px) { .bw { min-height: 680px; } .is-new.bw { min-height: 0; } }
 @media (min-width: 1000px) {
-  .bw { margin-inline: 0; min-height: clamp(700px, calc(100vh - 100px), 800px); } .bw > .pagehead, .body-trend .chart-read, .body-first, .body-lead { padding-inline: 0 24px; }
+  .bw { margin-inline: 0; } .body-trend .chart-read, .body-first, .body-lead { padding-inline: 0 24px; }
   .body-add { border-radius: var(--r) var(--r) var(--r) 0; padding: 28px; } .skyline .chart-plot { border-radius: 0 0 0 var(--r); }
-  .is-new.bw { min-height: 0; } .is-new .body-add { border-radius: var(--r); }
+  .is-new .body-add { border-radius: var(--r); }
+  /* Beside the scale there is one column, as on a phone */
+  .view-body > .pagehead { position: static; } .view-body > .bw { margin-top: 0; }
+  .bw { grid-template: "trend" auto "add" auto / minmax(0, 1fr); } .body-trend .chart-plot { flex: none; height: clamp(200px, 30vh, 320px); } .skyline .chart-plot { border-radius: 0; }
+  .body-add { border-radius: 0 0 var(--r) var(--r); } .body-more { grid-template-columns: minmax(0, 1fr); }
   .total-facts b { font-size: 1.75rem; }
 }
 @media (hover: hover) { .lifts a:hover, .lift:hover strong { text-decoration: underline; text-decoration-thickness: 2px; } }

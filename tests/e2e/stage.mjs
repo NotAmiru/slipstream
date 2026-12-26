@@ -25,6 +25,7 @@ const days = (n) => ['gym', 'gym', 'home', 'gym', 'gym', 'home', 'home'].map((ki
 const MODELS = {
   week: { days: days(3) }, barbell: { kg: 62.5 }, dumbbell: { kg: 22.5 }, stack: { kg: 45, step: 5, max: 80 },
   mat: { progress: 0.5 }, ring: { fraction: 0.6, kind: 'home' }, bar: {}, trophy: { kind: 'gym' },
+  scale: { value: '80.2', unit: 'kg' }, pan: {}, pot: {}, fryer: {}, tray: {}, kitchen: {},
 };
 
 async function open(options = {}) {

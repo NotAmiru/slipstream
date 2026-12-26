@@ -236,7 +236,7 @@ export function trendChart(points, { label = 'Trend', unit = '', compact = false
   read();
   if (skyline) {
     const widest = pts.map(p => tidy(p.value)).reduce((a, b) => b.length > a.length ? b : a);
-    fit(figure, { min: 72, max: () => innerWidth < 700 ? 190 : innerHeight < 500 ? 104 : Math.min(250, innerHeight * .3), share: () => innerWidth < 700 || innerHeight < 500 ? .98 : 1.35, longest: on => { value.textContent = on ? widest : tidy(pts[at].value); } });
+    fit(figure, { min: 72, max: () => innerWidth < 700 ? 190 : innerHeight < 500 ? 104 : Math.min(250, innerHeight * (innerWidth < 1000 ? .3 : .2)), share: () => innerWidth < 700 || innerWidth >= 1000 || innerHeight < 500 ? .98 : 1.35, longest: on => { value.textContent = on ? widest : tidy(pts[at].value); } });
   }
   new ResizeObserver(draw).observe(plot);
   return fig;

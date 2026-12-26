@@ -1,10 +1,14 @@
 import { store } from './store.js';
 import { todayStr } from './dates.js';
+import { kindOf } from './programme.js';
+import { pickToday } from './training.js';
 import { h, icon, mark, btn, clear, toast, empty } from './ui.js';
 
 const TABS = [
-  ['overview', 'Overview'], ['gym', 'Gym'], ['home', 'Home'], ['food', 'Food'], ['body', 'Body'], ['history', 'History']
+  ['overview', 'Overview'], ['workout', 'Workout'], ['food', 'Food'], ['progress', 'Progress']
 ];
+const TAB_OF = { plan: 'overview', build: 'overview', gym: 'workout', home: 'workout', body: 'progress', history: 'progress' };
+const lastIn = {}; // tab -> {screen, day}: where each shared tab was left
 const VIEWS = {
   overview: () => import('./views/overview.js'), plan: () => import('./views/plan.js'), build: () => import('./views/builder.js'),
   gym: () => import('./views/workout.js'), home: () => import('./views/workout.js'),
@@ -13,7 +17,15 @@ const VIEWS = {
 const main = document.getElementById('main'), nav = document.getElementById('nav'), banners = document.getElementById('banners');
 let cleanup, seq = 0, shown = '', day = todayStr();
 
+/** #/workout and #/progress open the screen last used there today; a workout otherwise follows the plan. */
+function settle(tab) {
+  const was = lastIn[tab], today = todayStr();
+  const to = was?.day === today ? was.screen : tab === 'progress' ? 'history' : kindOf(store.data, pickToday(store.data, today).pick.pid) ?? 'gym';
+  history.replaceState(null, '', `#/${to}`);
+}
 const route = () => {
+  const shared = /^#\/(workout|progress)\b/.exec(location.hash);
+  if (shared) settle(shared[1]);
   const [path, q = ''] = location.hash.replace(/^#\/?/, '').split('?');
   const parts = path.split('/').filter(Boolean).map(p => { try { return decodeURIComponent(p); } catch { return p; } });
   const tab = VIEWS[parts[0]] ? parts[0] : 'overview';
@@ -26,7 +38,7 @@ const ctx = {
   store, today: () => todayStr(),
   go(hash) { if (location.hash === hash) render(true); else location.hash = hash; },
   refresh: () => render(false),
-  /** The 3D stage. show(model, params, {kind, size}) with size 'hero' | 'half' | 'compact'; update(params) animates; hide(). */
+  /** The 3D stage. show(model, params, {kind, size}) with size 'hero' | 'half' | 'compact' | 'inset'; update(params) animates; hide(). */
   stage: { show: showStage, update: params => stageNow && showStage(stageNow.model, params, stageNow), hide: () => { stageNow = null; layoutStage(); } }
 };
 
@@ -51,7 +63,7 @@ function showStage(model, params = {}, { kind, size = 'hero', immediate } = {}) 
 }
 async function flatStage() {
   stageFailed = true; stage3d = null;
-  const kind = stageNow?.kind === 'home' ? 'home' : 'gym';
+  const model = stageNow?.model, kind = model === 'scale' ? 'scale' : stageNow?.size === 'inset' ? 'kitchen' : stageNow?.kind === 'home' ? 'home' : 'gym';
   if (stageEl.firstChild?.dataset?.art === kind) return;
   let art;
   try { ({ art } = await import('./art.js')); } catch (e) { console.error(e); stageEl.replaceChildren(); return; }
@@ -77,13 +89,14 @@ async function startStage() {
 function buildNav() {
   nav.append(
     h('a', { class: 'brand', href: '#/overview', 'aria-label': 'Setform, overview' }, mark(38), h('span', { class: 'wordmark' }, 'Setform')),
-    h('ul', null, TABS.map(([id, label]) => h('li', null, h('a', { href: `#/${id}`, dataset: { tab: id } }, icon(id, 23), h('span', null, label))))));
-  // Tapping the current tab returns to its starting screen.
+    h('ul', null, TABS.map(([id, label]) => h('li', null, h('a', { href: `#/${id}`, dataset: { tab: id } }, icon(id === 'workout' ? 'gym' : id, 23), h('span', null, label))))));
+  // Tapping the current tab returns to its starting screen. A shared tab always changes the address, so it needs no help.
   nav.addEventListener('click', e => { const a = e.target.closest('a'); if (a && a.getAttribute('href') === location.hash) render(true); });
 }
 async function render(navigated) {
   const mine = ++seq, { tab, params } = route(), y = scrollY;
-  const active = tab === 'plan' || tab === 'build' ? 'overview' : tab;
+  const active = TAB_OF[tab] ?? tab;
+  if (active !== tab) lastIn[active] = { screen: tab, day: todayStr() };
   for (const a of nav.querySelectorAll('[data-tab]')) a.dataset.tab === active ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current');
   document.body.dataset.tab = tab;
   let view;
@@ -166,10 +179,12 @@ addEventListener('hashchange', () => render(true));
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'visible' && todayStr() !== day) { day = todayStr(); render(false); }
 });
-// Hide the bottom bar while a phone keyboard is open.
+// Hide the bottom bar while a phone keyboard is open. It comes back a moment late: a tap on Save takes the cursor out of its box
+// first, and a bar returning under the finger would swallow the tap.
+let kbTimer;
 const typing = e => e.target.matches?.('input:not([type=checkbox]):not([type=radio]):not([type=file]),textarea');
-addEventListener('focusin', e => { if (typing(e)) document.body.classList.add('kb'); });
-addEventListener('focusout', e => { if (typing(e)) document.body.classList.remove('kb'); });
+addEventListener('focusin', e => { if (typing(e)) { clearTimeout(kbTimer); document.body.classList.add('kb'); } });
+addEventListener('focusout', e => { if (typing(e)) { clearTimeout(kbTimer); kbTimer = setTimeout(() => document.body.classList.remove('kb'), 350); } });
 // Keep content clear of the timer dock whatever its height.
 const dock = document.getElementById('dock');
 new ResizeObserver(() => document.documentElement.style.setProperty('--dock-h', `${dock.hidden ? 0 : dock.offsetHeight}px`)).observe(dock);
