@@ -1,4 +1,5 @@
 // Edit plan: week editor, progression tips, timer sound, backups, installing and privacy.
+import { dropdown } from '../dropdown.js';
 import { h, icon, btn, card, clear, sheet, toast, field, announce, plural } from '../ui.js';
 import { allWorkouts, isBuiltIn, workoutOf } from '../programme.js';
 import { hasDraft, workoutFacts } from './builder.js';
@@ -43,12 +44,12 @@ function weekEditor({ store, today }) {
   const names = weekDays(today()).map(d => fmt(d, 'weekday')), now = dayIndex(today());
   const groups = () => ['Gym', 'Home'].flatMap(label => [false, true].map(own => {
     const list = allWorkouts(store.data).filter(w => w.kind === label.toLowerCase() && !!w.own === own);
-    return list.length ? h('optgroup', { label: own ? `${label}, your own` : label }, list.map(w => h('option', { value: w.id }, w.title))) : [];
+    return list.length ? h('optgroup', { label: own ? `${label}, your own` : label }, list.map(w => h('option', { value: w.id, dataset: { ico: w.kind, kind: w.kind } }, w.title))) : [];
   }));
   // The select covers its whole row, so a tap anywhere on a day opens the list.
   const rows = names.map((name, i) => {
     const tag = h('span', { class: 'plate on', 'aria-hidden': 'true' });
-    const select = h('select', { 'aria-label': `${name} workout`, onchange: () => change(i, Number(select.value)) }, groups());
+    const select = dropdown(h('select', { 'aria-label': `${name} workout`, onchange: () => change(i, Number(select.value)) }, groups()));
     const el = h('li', { class: 'pw-row' }, select, tag, h('span', { class: 'pw-day', 'aria-hidden': 'true' }, i === now ? `${name}, today` : name), icon('down', 20));
     return { el, tag, select };
   });

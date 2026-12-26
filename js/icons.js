@@ -8,6 +8,7 @@ const P = {
   body: solid('M12 1.8a2.9 2.9 0 1 1 0 5.8 2.9 2.9 0 0 1 0-5.8zM4.6 8.8h14.8v3h-3.7v10.4h-3V16.4h-1.4v5.8h-3V11.8H4.6z'),
   history: solid('M12 2.5a9.5 9.5 0 1 1 0 19 9.5 9.5 0 0 1 0-19zm-1.4 4v6.3l4.5 2.8 1.5-2.4-3.2-2V6.5z'),
   progress: solid('M3.4 13.5h4.4V21H3.4zM9.8 8.5h4.4V21H9.8zM16.2 3h4.4v18h-4.4z'),
+  search: '<circle cx="10.8" cy="10.8" r="6.3"/><path d="m15.4 15.4 5 5"/>',
   check: '<path d="m5 12.6 4.6 4.6L19.4 7"/>',
   plus: '<path d="M12 5v14M5 12h14"/>', minus: '<path d="M5 12h14"/>',
   close: '<path d="m6 6 12 12M18 6 6 18"/>',

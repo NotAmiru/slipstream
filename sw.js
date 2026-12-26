@@ -1,6 +1,6 @@
 /* Setform service worker: a versioned, offline-first app shell.
    VERSION is written by `node tests/stamp.mjs`. Run it after changing any shell file. */
-const VERSION = 'a94e918c2ad0';
+const VERSION = '2aaec704faad';
 
 const FILES = [
   'js/stage/stage.js',
@@ -20,6 +20,17 @@ const FILES = [
   'js/app.js',
   'js/ui.js',
   'js/icons.js',
+  'js/dropdown.js',
+  'img/fryer-dark.webp',
+  'img/fryer-light.webp',
+  'img/tray-dark.webp',
+  'img/tray-light.webp',
+  'img/pot-dark.webp',
+  'img/pot-light.webp',
+  'img/pan-dark.webp',
+  'img/pan-light.webp',
+  'img/kitchen-dark.webp',
+  'img/kitchen-light.webp',
   'js/dates.js',
   'js/programme.js',
   'js/training.js',

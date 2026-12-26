@@ -141,11 +141,37 @@ const all = [
     await choose(p, 'Sort by', 'time-up');
     assert.equal(await text(p, '.food-detail h2'), 'Roast chicken wrap');
     await p.click('[data-f="open-12"]');
+    await p.click('.food-save button');
+    assert.deepEqual((await saved(p)).stars, [12], 'the open meal can be saved');
     await p.click('.swap', { nth: 1 });
     assert.equal((await names(p))[0], 'Long grain rice');
     await p.press('ArrowUp');
     assert.equal((await names(p))[0], 'Roast chicken wrap');
     assert.deepEqual((await saved(p)).mealSwaps, {});
+  }),
+  test('desktop: the drop-down opens in the app’s style and works by mouse and by keyboard', '#/food', DESKTOP, async (p) => {
+    const sort = 'select[aria-label="Sort by"]', menu = () => p.evaluate(() => { const m = document.querySelector('.menu'); return m && [m.querySelectorAll('[role=option]').length, m.querySelector('.at').textContent]; });
+    await p.click(sort);
+    assert.deepEqual(await menu(), [7, 'Default order']);
+    await p.click('.menu [role=option]', { text: 'Protein, highest first' });
+    assert.equal(await menu(), null);
+    assert.match(await text(p, '.food-count'), /Protein, highest first/);
+    assert.equal(await p.evaluate(() => document.activeElement.getAttribute('aria-label')), 'Sort by', 'focus goes back to the control');
+    await p.press('Enter');
+    assert.deepEqual(await menu(), [7, 'Protein, highest first']);
+    await p.press('Home'); await p.press('ArrowDown');
+    assert.deepEqual(await menu(), [7, 'Time, shortest first']);
+    await p.press('Escape');
+    assert.equal(await menu(), null);
+    assert.match(await text(p, '.food-count'), /Protein, highest first/, 'Escape changes nothing');
+    await p.press('ArrowDown'); await p.press('Home'); await p.press('Enter');
+    assert.equal(await text(p, '.food-count'), `${MEALS.length} meals`);
+    await p.click(sort); await p.click('.food-search');
+    assert.equal(await menu(), null, 'a click elsewhere closes it');
+  }),
+  test('a phone keeps its own picker', '#/food', PHONE, async (p) => {
+    await p.use('select[aria-label="Sort by"]');
+    assert.equal(await p.evaluate(() => document.querySelector('.menu')), null);
   }),
   test('desktop: a link shows its meal although filters hid it', '#/food', DESKTOP, async (p) => {
     await choose(p, 'Meal type', 'Breakfast');

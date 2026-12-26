@@ -1,4 +1,5 @@
 // The workout builder: name, exercises, sets and rests, then start it or give it a day.
+import { dropdown } from '../dropdown.js';
 import { h, icon, btn, iconBtn, card, clear, sheet, toast, field, segmented, empty, announce, plural } from '../ui.js';
 import { AREAS, allWorkouts, exerciseInfo, libraryName, ownWorkout, usedAt, workoutOf } from '../programme.js';
 import {
@@ -279,7 +280,7 @@ function builder(root, id, params, ctx) {
 function makePicker({ data, kind, chosen, add, drop }) {
   const has = n => chosen().some(e => e.name === n), kept = new Map(); // settings of anything tapped off, in case it is tapped back on
   const find = h('input', { type: 'search', placeholder: 'Find an exercise', 'aria-label': 'Find an exercise', autocomplete: 'off', enterkeyhint: 'search', oninput: () => draw(), onkeydown: e => { if (e.key === 'Enter') find.blur(); } });
-  const area = h('select', { 'aria-label': 'Muscle area', onchange: () => draw() }, h('option', { value: '' }, 'All areas'), Object.keys(AREAS).map(a => h('option', { value: a }, a)));
+  const area = dropdown(h('select', { 'aria-label': 'Muscle area', onchange: () => draw() }, h('option', { value: '' }, 'All areas'), Object.keys(AREAS).map(a => h('option', { value: a }, a))));
   const out = h('div', { class: 'bd-results' }), status = h('p', { class: 'bd-count', role: 'status' }), tools = h('div', { class: 'bd-find' }, find, area, status);
   const el = h('div', { class: 'bd-picker' }, tools, out);
   const count = text => { status.textContent = text ?? (chosen().length ? `${plural(chosen().length, 'exercise')} in this workout` : 'Tap to add'); status.classList.toggle('bad', !!text); };

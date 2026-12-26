@@ -1,5 +1,6 @@
 // Food: a printed menu and one open meal. Phones and tablets show one at a time; from 1000px both sit side by side.
 import { h, icon, btn, iconBtn, extLink, pageHead, card, clear, empty, plural, announce, toast } from '../ui.js';
+import { dropdown } from '../dropdown.js';
 import { MEALS } from '../meals.js';
 import {
   TYPES, SORTS, findMeal, resolveMeal, variant, swapIndex, isSaved, toggleSaved, selectSwap, listMeals, delta, timeText, steps, kitFor,
@@ -115,15 +116,15 @@ export function render(root, params, { store, stage }) {
   const picker = (ico, label, options, key) => {
     const text = h('span', { class: 'fctl-text', 'aria-hidden': 'true' });
     const glyph = h('span', { class: 'fctl-ico' });
-    const select = h('select', {
+    const select = dropdown(h('select', {
       'aria-label': label,
       onchange: () => {
         setFilter({ [key]: select.value });
         // Touch pickers leave focus behind, which would keep the tab bar hidden.
         if (matchMedia('(pointer: coarse)').matches) select.blur();
       },
-    }, options.map((o) => h('option', { value: o.value }, o.label)));
-    const el = h('label', { class: 'fctl' }, glyph, text, select);
+    }, options.map((o) => h('option', { value: o.value }, o.label))));
+    const el = h('label', { class: 'fctl', 'data-menu-anchor': true }, glyph, text, select);
     el.sync = (short, icoNow = ico) => {
       select.value = filters[key];
       text.textContent = short;
@@ -147,12 +148,13 @@ export function render(root, params, { store, stage }) {
 
   const list = h('ul', { class: 'meals' });
   const none = h('div', { class: 'food-none' });
-  const listPane = h('div', { class: 'food-list' }, search,
+  const listPane = h('div', { class: 'food-list' }, h('div', { class: 'food-find' }, icon('search', 20), search),
     h('div', { class: 'food-bar', role: 'group', 'aria-label': 'Filter and sort meals' }, typeCtl, sortCtl, savedCtl),
     h('div', { class: 'food-results' }, count, reset), list, none);
   const head = pageHead('Food');
   head.classList.add('thru');
   const detail = h('section', { class: 'food-detail', 'aria-label': 'Meal details' });
+  root.dataset.kind = 'food';
   root.append(h('div', { class: 'stage-space' }), head, listPane, detail);
 
   function setFilter(change) {
@@ -196,8 +198,7 @@ export function render(root, params, { store, stage }) {
     const swaps = findMeal(m.id).swaps.length;
     return h('li', { class: 'meal', dataset: { id: m.id } },
       h('h2', null, h('a', { href: `#/food/${m.id}`, dataset: { f: `open-${m.id}`, name: m.title }, onclick: (e) => openFromList(e, m.id) }, m.title)),
-      typeLine(m),
-      h('p', { class: 'meal-desc' }, m.desc),
+      h('div', { class: 'meal-mid' }, h('div', null, typeLine(m), h('p', { class: 'meal-desc' }, m.desc)), h('span', { class: 'meal-kit', 'data-kit': kitFor(m.id), 'aria-hidden': 'true' })),
       m.originalFigures && originalTag(),
       setFigures(figures(), m.n),
       h('p', { class: 'meal-foot' }, h('span', null, `Figures for ${m.per}`), h('span', { class: 'meal-swap' }, icon('swap', 16), m.swap ? 'Swapped' : plural(swaps, 'swap'))),
@@ -251,8 +252,8 @@ export function render(root, params, { store, stage }) {
       history.pushState({ fromFoodList: true }, '', `#/food/${id}`);
     }
     paintDetail();
-    detail.scrollTop = 0;
-    if (!wide.matches) { scrollTo(0, 0); focusMeal(); } else announce(`${resolveMeal(store.data, id).title} details shown`);
+    scrollTo(0, 0);
+    if (!wide.matches) focusMeal(); else announce(`${resolveMeal(store.data, id).title} details shown`);
   }
   function close() {
     if (history.state?.fromFoodList) return history.back(); // the shell re-renders, then returnToList runs
@@ -283,11 +284,10 @@ export function render(root, params, { store, stage }) {
       update = null;
       detail.replaceChildren();
       if (id !== null) update = buildDetail(findMeal(id));
-      detail.scrollTop = 0;
     }
     detail.hidden = id === null;
     const kit = kitFor(id);
-    if (kit !== staged) stage.show(kit, {}, { size: 'inset', immediate: staged !== null && !wide.matches });
+    if (kit !== staged) stage.show(kit, {}, { size: 'inset', kind: 'food', immediate: staged !== null && !wide.matches });
     staged = kit;
     update?.();
     markCurrent();
@@ -338,7 +338,7 @@ export function render(root, params, { store, stage }) {
       const before = swapCard.getBoundingClientRect().top;
       const kept = store.update((D) => selectSwap(D, meal.id, i));
       const shift = swapCard.getBoundingClientRect().top - before;
-      if (shift) (getComputedStyle(detail).overflowY === 'auto' ? detail : window).scrollBy({ top: shift, behavior: 'instant' });
+      if (shift) scrollBy({ top: shift, behavior: 'instant' });
       const m = resolveMeal(store.data, meal.id);
       announce(`${m.title}${kept ? ', saved' : ', not saved on this device'}. ${m.originalFigures ? 'Original recipe figures: ' : ''}${m.n.kcal} kcal, ${m.n.protein} grams protein.`);
     }
@@ -362,7 +362,7 @@ export function render(root, params, { store, stage }) {
       clear(methodBody,
         list.length > 1 ? h('ol', { class: 'steps' }, list.map((s) => h('li', null, s))) : h('p', null, list[0]),
         m.summary && recipe && h('p', { class: 'hint' }, 'This is the short version. The recipe has the full ingredients and steps.'),
-        m.summary && recipe && extLink(m.swap && meal.links.some((l) => l.url === recipe.url) ? 'Open the original recipe' : 'Open the full recipe', recipe.url, { class: 'btn solid' }));
+        m.summary && recipe && extLink(m.swap && meal.links.some((l) => l.url === recipe.url) ? 'Open the original recipe' : 'Open the full recipe', recipe.url, { class: 'btn kind' }));
       clear(sourceBody, [recipe, ...others].filter(Boolean).map((l) =>
         h('li', null, extLink(l.name, l.url, { class: 'row food-source' }))));
       inputs.forEach((r, k) => { r.checked = k === i; });
@@ -382,7 +382,8 @@ export function render(root, params, { store, stage }) {
     if (open !== null) {
       document.title = `${resolveMeal(store.data, open).title} · Setform`;
       if (document.activeElement === document.body || document.activeElement === head.querySelector('h1')) focusMeal();
-      if (wide.matches) list.querySelector('.current')?.scrollIntoView({ block: 'nearest', behavior: 'instant' });
+      const row = wide.matches && list.querySelector('.current'); // only the menu moves, not the page
+      if (row) list.scrollTop += row.getBoundingClientRect().top - list.getBoundingClientRect().top - Math.max(0, (list.clientHeight - row.offsetHeight) / 2);
       if (hiddenByFilters) announce('Filters cleared to show this meal');
     } else if (leftAt) returnToList();
   });

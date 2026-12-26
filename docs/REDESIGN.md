@@ -37,6 +37,6 @@ Text over the stage goes in `.thru` so the equipment can still be spun.
 ## Stage models (the contract until and after `js/stage/stage.js` lands)
 
 `week {days:[{kind,done,today} x7]}` · `barbell {kg}` · `dumbbell {kg}` · `stack {kg,step,max}` · `mat {progress 0..1}` ·
-`ring {fraction 0..1, kind}` · `bar {}` · `trophy {kind}` · `scale {value, unit}` · `pan` `pot` `fryer` `tray` `kitchen` (household.js). Equipment is plain: no lettering beyond the weight.
+`ring {fraction 0..1, kind}` · `bar {}` · `trophy {kind}` · `scale {value, unit}` · `pan` `pot` `fryer` `tray` `kitchen` (household.js). Food is green (`--food`); `img/*.webp` are stills of the kitchen models, one per theme, used on meal rows. Equipment is plain: no lettering beyond the weight.
 `platesFor(kg, {bar=20, available})` -> `{perSide:[25,...], bar, remainder}` lives in `js/plates.js`, separate from the 3D code.
 `ctx.stage` accepts calls at any time and shows flat artwork if 3D is unavailable, so views never need to check.

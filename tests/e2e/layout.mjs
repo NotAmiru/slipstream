@@ -180,7 +180,7 @@ function audit({ contrast, zoomed, roomy }) {
       for (const r of range.getClientRects()) {
         if (r.width < 1) continue;
         const clamp = el.closest(cutOnPurpose)?.getBoundingClientRect();
-        const pane = el.closest('.sheet-body, .food-detail, .bd-side .bd-results, .wk-sets ol'), view = pane && getComputedStyle(pane).overflowY === 'auto' && pane.getBoundingClientRect();
+        const pane = el.closest('.sheet-body, .food-list > .meals, .bd-side .bd-results, .wk-sets ol'), view = pane && getComputedStyle(pane).overflowY === 'auto' && pane.getBoundingClientRect();
         if (view && pane.matches('ol') && ((roomy || pane.children.length > 3) && (r.left < view.left || r.right > view.right))) continue;
         if (view && (r.top + r.bottom < view.top * 2 || r.top + r.bottom > view.bottom * 2)) continue; // scrolled out of its own pane
         if (clamp && (r.top + r.bottom > clamp.bottom * 2 || r.left > clamp.right)) continue;
@@ -218,7 +218,7 @@ function audit({ contrast, zoomed, roomy }) {
     return after.position === 'absolute' && after.inset === '0px' && el.localName === 'a' ? el.closest('li, .card').getBoundingClientRect() : r;
   };
   // Parts of a scrolling pane that are out of sight for now are not on top of anything.
-  const inView = (el) => { const pane = el.closest('.sheet-body, .food-detail, .bd-side .bd-results, .wk-sets ol'), b = pane && getComputedStyle(pane).overflowY === 'auto' && pane.getBoundingClientRect(), r = el.getBoundingClientRect(); return !b || (r.top >= b.top - 1 && r.bottom <= b.bottom + 1 && r.left >= b.left - 1 && r.right <= b.right + 1); };
+  const inView = (el) => { const pane = el.closest('.sheet-body, .food-list > .meals, .bd-side .bd-results, .wk-sets ol'), b = pane && getComputedStyle(pane).overflowY === 'auto' && pane.getBoundingClientRect(), r = el.getBoundingClientRect(); return !b || (r.top >= b.top - 1 && r.bottom <= b.bottom + 1 && r.left >= b.left - 1 && r.right <= b.right + 1); };
   const boxes = controls.filter(inView).map((el) => ({ el, ...shrink(box(el), 0, 0) }));
   for (const b of boxes) {
     const w = b.right - b.left, h = b.bottom - b.top;
@@ -388,7 +388,7 @@ function endOfPage() {
   const out = [], bars = [...document.querySelectorAll('.nav, .tdock, .toast')].filter((el) => el.checkVisibility()).map((el) => ({ el, r: el.getBoundingClientRect() }));
   const things = [...document.querySelectorAll('#main :is(p, a, button, input, select, li, summary, h2, dd)')].filter((el) => el.checkVisibility() && !el.closest('.sr') && el.getBoundingClientRect().width > 1);
   const pinned = (el) => { for (let p = el; p; p = p.parentElement) if (getComputedStyle(p).position === 'fixed') return true; return false; };
-  const loose = things.filter((el) => !pinned(el) && !(el.closest('.food-detail') && getComputedStyle(el.closest('.food-detail')).overflowY === 'auto') && !el.closest('.bd-side .bd-results')); // those panes scroll by themselves
+  const loose = things.filter((el) => !pinned(el) && !(el.closest('.meals') && getComputedStyle(el.closest('.meals')).overflowY === 'auto') && !el.closest('.bd-side .bd-results')); // those panes scroll by themselves
   for (const { el, r } of bars) {
     if (el.matches('.nav') && r.height > innerHeight / 2) continue; // the desktop sidebar
     const last = Math.max(...loose.filter((x) => { const b = x.getBoundingClientRect(); return !x.contains(el) && !el.contains(x) && b.left < r.right && b.right > r.left; }).map((x) => x.getBoundingClientRect().bottom));
