@@ -1,7 +1,7 @@
 /* Slipstream offline support. VERSION is written by build.mjs: change this file, not sw.js. */
 const VERSION = '__VERSION__', FILES = ['index.html', 'manifest.webmanifest', 'icons/icon.svg', 'icons/favicon-32.png', 'icons/icon-180.png', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/icon-maskable-512.png'];
 const SCOPE = new URL(self.registration.scope), INDEX = new URL('index.html', SCOPE).href;
-// The same prefix as Setform, which used to live here, so that its old files are cleared away too.
+// github.io is shared by all of a person's sites, so the prefix includes this one's path. The first word dates from Setform.
 const PREFIX = `setform-shell:${SCOPE.pathname}:`, CACHE = PREFIX + VERSION;
 const plain = (url) => url.split(/[?#]/)[0];
 

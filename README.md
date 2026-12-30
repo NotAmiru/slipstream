@@ -22,8 +22,8 @@ Edit `src/`, never `index.html` or `sw.js`. GitHub Pages serves the root of `mai
 
 ## Setform
 
-Slipstream replaced Setform here. The first time it opens it copies your Setform entries across, and leaves the originals as they were.
-The last version of Setform is commit `04971ae`.
+Slipstream follows on from Setform. The first time it opens in a browser that has Setform entries it copies them across, and leaves the originals as they were.
+Its code is in this history: the last version is commit `04971ae`.
 
 ## Credits
 
