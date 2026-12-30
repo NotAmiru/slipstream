@@ -1,0 +1,1 @@
+{"name":"slipstream","private":true,"type":"module","scripts":{"build":"node build.mjs"},"dependencies":{"@fontsource-variable/onest":"^6.0.2","@fontsource-variable/unbounded":"^6.0.2","esbuild":"^0.28.2","three":"^0.188.0"}}

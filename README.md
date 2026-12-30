@@ -1,30 +1,31 @@
-# Setform
+# Slipstream
 
-A private strength-training log and meal planner. A static, installable web app that works offline.
+A personal workout app: training, food and progress, in liquid glass and flowing light. It works offline and can be installed.
 
-- Seven-day programme (4 gym, 3 home) with progression, rest and hold timers, swaps and backdating
-- Workout builder: your own workouts from the exercise library or your own exercises, on any day
-- Body check-ins, history and best lifts
-- Meals with verified swaps
-- 3D gym equipment that shows your week and the exact plates to load, drawn with hand-written WebGL 2 and
-  generated in code. Without WebGL the app shows flat artwork and works the same
+- **Today:** the week at a glance, with gym, home and rest days
+- **Train:** workouts with weights, reps and rest timers, a video for each exercise, and your own workouts and plan
+- **Fuel:** water, calories and protein, with meals, recipes and favourites
+- **Progress:** every lift, your weight and your training days
 
 ## Privacy
 
-Every record stays in the browser's own storage on your device. Nothing is uploaded and there is no tracking.
-This repository holds code only: never commit an exported backup.
+Every entry stays in the browser's own storage on your device. Nothing is uploaded and there is no tracking.
+Never commit an exported copy of your entries.
 
-## Run it
+## Build
 
-Plain HTML, CSS and JavaScript modules: no build and no dependencies.
+    npm install
+    npm run build                   # writes index.html and sw.js
+    node build.mjs --example        # also example.local.html, filled with made-up entries
 
-    node tests/serve.mjs            # local server under /setform/
-    node --test tests/*.test.mjs
-    node tests/e2e/workout.mjs      # browser tests, one file per area (needs Edge or Chrome)
-    node tests/stamp.mjs            # refresh the offline cache version after changing any app file
+Edit `src/`, never `index.html` or `sw.js`. GitHub Pages serves the root of `main`.
 
-GitHub Pages serves the `main` branch root. See `docs/ARCHITECTURE.md` for the structure.
+## Setform
+
+Slipstream replaced Setform here. The first time it opens it copies your Setform entries across, and leaves the originals as they were.
+The last version of Setform is commit `04971ae`.
 
 ## Credits
 
-Type: [Anybody](https://github.com/Etcetera-Type-Co/Anybody), SIL Open Font License 1.1 (`fonts/OFL.txt`).
+[three.js](https://threejs.org) (MIT), and the typefaces [Onest](https://github.com/googlefonts/onest) and
+[Unbounded](https://github.com/googlefonts/unbounded) (SIL Open Font License 1.1). Licences are in `licences/`.

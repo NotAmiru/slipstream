@@ -6,3 +6,4 @@ setform-backup*
 node_modules/
 *.log
 screenshots/
+slipstream-*.json
