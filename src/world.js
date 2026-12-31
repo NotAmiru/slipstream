@@ -23,9 +23,10 @@ export function createWorld(canvas) {
   const now = LOOK.today.map(C), goal = LOOK.today.map(C);
   /* Reflections for the metal: softboxes in a dark room */
   const mirror = new THREE.WebGLCubeRenderTarget(256, { type: THREE.HalfFloatType, generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter });
-  { const room = new THREE.Scene(), panel = (w, h, x, y, z, c, k) => { const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshBasicMaterial({ color: C(c).multiplyScalar(k), side: 2 })); m.position.set(x, y, z); m.lookAt(0, 0, 0); room.add(m); };
+  const reflect = () => { const room = new THREE.Scene(), panel = (w, h, x, y, z, c, k) => { const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshBasicMaterial({ color: C(c).multiplyScalar(k), side: 2 })); m.position.set(x, y, z); m.lookAt(0, 0, 0); room.add(m); };
     room.add(new THREE.Mesh(new THREE.SphereGeometry(20), new THREE.MeshBasicMaterial({ color: '#10131a', side: THREE.BackSide }))); panel(8, 1.6, 0, 7, 3, '#ffffff', 9); panel(0.8, 9, -8, 1, 3, '#cfe4ff', 8); panel(0.8, 9, 8, 0, 2, '#ffe1c8', 8); panel(7, 0.6, 0, -5, 5, '#ffffff', 1.6); panel(4, 4, 3, 2, -9, '#ffffff', 1.4);
-    scene.environment = new THREE.PMREMGenerator(renderer).fromScene(room, 0.012).texture; scene.environmentIntensity = 1.35; new THREE.CubeCamera(0.1, 50, mirror).update(renderer, room); }
+    scene.environment = new THREE.PMREMGenerator(renderer).fromScene(room, 0.012).texture; scene.environmentIntensity = 1.35; new THREE.CubeCamera(0.1, 50, mirror).update(renderer, room); };
+  reflect(); canvas.addEventListener('webglcontextrestored', () => { reflect(); wake(); }); // a phone may drop the graphics while the app is in the background, and the reflections with them
   const lampA = new THREE.PointLight('#fff', 11, 0, 1.6), lampB = new THREE.PointLight('#fff', 9, 0, 1.6); lampA.position.set(-2.4, 1.6, 1.6); lampB.position.set(2.4, -0.5, 1.4); scene.add(lampA, lampB);
 
   /* Sky */
@@ -216,10 +217,12 @@ export function createWorld(canvas) {
       trunk.count = bars.n; ends.count = bars.n * 2; for (const m of [trunk, ends]) { m.instanceMatrix.needsUpdate = true; m.instanceColor.needsUpdate = true; } metal.U.bars.value = bars.tall; metal.U.many.value = bars.n; metal.U.thick.value = q; }
     stream.rotation.y = page === 'today' ? Math.sin(time * 0.2) * 0.12 : 0; G.L.value.set(-0.55 + px * 0.6, -0.8 + py * 0.3); sky.material.uniforms.t.value = time;
   }
+  let crown = 0, middle = 0.33, space = 1e4; // where the heading ends on a phone with a notch, and what that leaves for the scene
   function place(dt) {
-    const half = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)), sheet = panels[0], freeW = wide ? W - Math.min(560, W * 0.42) - 40 : W, freeH = wide ? H * 0.56 : H * 0.34, d = Math.max(fit[0] / 2 / (half * camera.aspect * freeW / W * 0.96), fit[1] / 2 / (half * freeH / H)), az = orbit + px * 0.12 + Math.sin(time * 0.17) * 0.06, el = clamp(fit[2] - py * 0.06, -0.3, 0.9);
+    const half = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)), sheet = panels[0], freeW = wide ? W - Math.min(560, W * 0.42) - 40 : W, freeH = wide ? H * 0.56 : Math.min(H * 0.34, crown ? space : H), d = Math.max(fit[0] / 2 / (half * camera.aspect * freeW / W * 0.96), fit[1] / 2 / (half * freeH / H)), az = orbit + px * 0.12 + Math.sin(time * 0.17) * 0.06, el = clamp(fit[2] - py * 0.06, -0.3, 0.9);
     camera.position.set(Math.sin(az) * Math.cos(el) * d, Math.sin(el) * d, Math.cos(az) * Math.cos(el) * d); camera.lookAt(0, 0, 0); raise = damp(raise, sheet.on && !wide && flow > 0.6 ? clamp((sheet.y - sheet.h) / H - (H < 740 ? 0.46 : 0.5), 0, 0.3) : raise, 7, dt); /* a smaller panel leaves more room, so the scene moves to the middle of it */
-    camera.setViewOffset(W, H, wide ? (W - freeW) / 2 : 0, wide ? H * 0.085 : H * (0.5 - (H < 740 ? 0.3 : 0.33)) - raise * H * 0.42, W, H);
+    if (crown && !wide && sheet.on && flow > 0.6) { const a = crown + 8, b = sheet.y - sheet.h - (page === 'fuel' || page === 'progress' ? 40 : 6); middle = damp(middle, (a + b) / 2 / H, 7, dt); space = damp(Math.min(space, H * 0.34), Math.max(140, b - a), 7, dt); }
+    camera.setViewOffset(W, H, wide ? (W - freeW) / 2 : 0, wide ? H * 0.085 : crown ? H * (0.5 - middle) : H * (0.5 - (H < 740 ? 0.3 : 0.33)) - raise * H * 0.42, W, H);
   }
   function frame(t) {
     raf = 0; const gap = last ? (t - last) / 1000 : 0.016, dt = beatLen = beatLen + (Math.min(0.04, gap) - beatLen) * 0.3; last = t; beat(still.matches ? 9 : dt);
@@ -240,6 +243,8 @@ export function createWorld(canvas) {
     track(f, each) { els = f; beat = each; }, go(name) { page = name; LOOK[name].forEach((c, i) => goal[i].set(c)); if (!time) now.forEach((c, i) => c.copy(goal[i])); resting = null; reform(); flow = time ? 0 : 0.2; wake(); }, wake,
     week(d, n) { const k = d.join() + n; if (k === done.key) return; done = [...d]; done.key = k; day = n; if (['today', 'moon', 'home'].includes(shape)) form(shape, !time); wake(); }, /** The graph on Progress. The light takes the new line's shape, and f is told which point is being looked at. */
     graph(l, at, f) { pick = f; dotted = l.length > 1; const lo = Math.min(...l), hi = Math.max(...l), next = l.length > 1 ? l.map((v) => (hi > lo ? 0.22 + (v - lo) / (hi - lo) * 0.78 : 0.55)) : [0.4, 0.4], k = l.join(); spot = l.length > 1 ? at : 1; if (k !== seen) { seen = k; line = next; bars.n = dotted ? Math.min(MOST, l.length) : 1; bars.r = Math.min(0.17, HALF * 2 / Math.max(1, bars.n - 1) * 0.3); if (shape === 'progress') form('progress', !time); } wake(); },
+    /** The bottom of the heading in pixels where the clock pushes it down, or 0. */
+    under(y) { if (y !== crown) { crown = y; wake(); } },
     /** What stands in the rings on Today: 'today' for the gym, 'home' or 'moon'. */
     day(v) { if (v === sort) return; sort = v; if (page === 'today') reform(!time); wake(); },
     kit(kind, kg = 0) {

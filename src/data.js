@@ -17,22 +17,22 @@ export const filmOf = (name) => { const f = infoOf(name).film; return f ? { url:
 /** Another exercise in the same place. It keeps the target it replaces, unless one is timed and the other is not. */
 export const swapTo = (e, name) => { const n = infoOf(name), same = !!n.time === !!e.time && !['Wall sit', 'Hanging knee raise'].includes(name), { time, ...rest } = e; return { ...rest, name, lo: same ? e.lo : n.lo, hi: same ? e.hi : n.hi, ...(n.time && { time: true }) }; };
 
-/** Small things to add between meals. Rough figures for a typical portion. */
-const SNACKS = [
-  ['Protein shake', 130, 25], ['Protein bar', 210, 20], ['Greek yoghurt and berries', 180, 16], ['Two eggs on toast', 320, 19], ['Porridge with milk', 280, 12], ['Banana', 105, 1], ['Apple', 80, 0], ['Handful of almonds', 175, 6], ['Peanut butter on toast', 250, 9], ['Glass of milk', 130, 9],
-].map(([n, k, p]) => ({ n, k, p, type: 'Snack' }));
 export const TYPES = ['Breakfast', 'Lunch', 'Dinner', 'Basic'];
 /** A meal with the swap you chose. Some swaps have no figures of their own, so they show the original recipe's. */
 export function mealOf(id) { const m = MEALS.find((x) => x.id === +id); if (!m) return null; const i = D.swaps?.[id] ?? 0, s = m.swaps[i - 1]; return s ? { ...m, brief: false, ...s, swaps: m.swaps, first: m.with, i, ...(s.orig && { links: m.links, brief: true }) } : { ...m, first: m.with, i: 0 }; }
-export const foods = () => [...MEALS.map((m) => mealOf(m.id)), ...SNACKS];
+export const foods = () => MEALS.map((m) => mealOf(m.id));
 /** Up to three foods that fit in the calories left and add the most protein for them. */
+/** Search looks through a meal's name, description and swaps, ignoring accents. */
+const plain = (s) => String(s ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase(), WORDS = new Map(MEALS.map((m) => [m.id, plain([m, ...m.swaps].map((x) => `${x.n} ${x.d} ${x.with}`).join(' '))]));
+export const search = (list, q) => { const w = plain(q).split(/\s+/).filter(Boolean), named = (f) => w.every((x) => plain(f.n).includes(x)); return list.filter((f) => named(f) || (f.id && w.every((x) => WORDS.get(f.id).includes(x)))).sort((a, b) => named(b) - named(a)); };
+export const SORTS = [['usual order'], ['most protein first', (a, b) => b.p - a.p], ['fewest calories first', (a, b) => a.k - b.k], ['quickest first', (a, b) => a.m - b.m]];
 export const nextFoods = (kLeft, pLeft) => foods().filter((f) => f.k <= kLeft).map((f) => ({ f, s: pLeft > 0 ? Math.min(f.p, pLeft) / (f.k + 260) : -f.k })).sort((a, b) => b.s - a.s).slice(0, 3).map((x) => x.f);
 
 const blank = () => ({ v: 1, sample: false, workouts: structuredClone(WORKOUTS), from: 'setform3', plan: [...PLAN], logs: [], days: {}, weight: [], goals: { kcal: 2400, protein: 140, water: 8 }, mine: [], favs: [], swaps: {}, live: null });
 
-/** Eight weeks of made-up training, so that the preview has something to show. */
-function sample() {
-  const D = blank(), now = iso(); let seed = 7; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647; D.sample = true;
+/** Eight weeks of made-up training for the example build. The app itself starts empty. */
+function sample(now = iso()) {
+  const D = blank(); let seed = 7; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647; D.sample = true;
   const base = { 'Bench press': 60, 'Seated cable row': 45, 'Dumbbell shoulder press': 16, 'Lat pulldown': 45, 'Lateral raise': 6, 'Triceps pushdown': 20, 'Dumbbell curl': 9, 'Back squat': 75, 'Romanian deadlift': 60, 'Leg extension': 35, 'Lying leg curl': 30, 'Standing calf raise': 50, 'Cable crunch': 25, 'Barbell row': 50, 'Incline dumbbell press': 18, 'Close-grip pulldown': 42.5, 'Cable fly': 10, 'Face pull': 15, 'Hammer curl': 10, 'Overhead triceps extension': 17.5, Deadlift: 90, 'Leg press': 110, 'Hip thrust': 70, 'Seated leg curl': 32.5, 'Seated calf raise': 30 };
   for (let ago = 55; ago > 0; ago--) {
     const d = shift(now, -ago), wk = DEMO ? [0, 1, 3, 2, 4, 3, 5, 7][7 - Math.floor(ago / 7)] : 7 - Math.floor(ago / 7), w = D.workouts.find((x) => x.id === D.plan[weekday(d)]);
@@ -42,14 +42,14 @@ function sample() {
     D.logs.push({ d, id: w.id, name: w.name, min: (w.easy ? 14 : w.ex.length < 6 ? 28 : 46) + Math.floor(rnd() * 14), ex: w.ex.map((e) => ({ name: e.name, sets: Array.from({ length: e.sets }, () => ({ k: base[e.name] ? base[e.name] + Math.floor(wk * (infoOf(e.name).step > 2 ? 0.9 : 0.4)) * infoOf(e.name).step : 0, r: e.time ? e.lo + 5 * Math.floor(rnd() * ((e.hi - e.lo) / 5 + 1)) : e.lo + Math.floor(rnd() * (e.hi - e.lo + 1)) })) })) });
   }
   D.days[now] = { water: 3, food: [[15, '08:10'], [34, '12:45']].map(([id, t]) => { const { n, k, p } = MEALS.find((x) => x.id === id); return { n, k, p, t }; }) };
-  if (DEMO) { D.made = now; D.favs = ['38', '105', 'Protein shake', 'Paprika chicken and rice'].filter((f) => MEALS.some((m) => String(m.id) === f || m.n === f)); D.days[now].water = 5; }
+  if (DEMO) { D.made = now; D.favs = ['38', '105', 'Paprika chicken and rice'].filter((f) => MEALS.some((m) => String(m.id) === f || m.n === f)); D.days[now].water = 5; }
   return D;
 }
 const call = (n) => ALIAS[n] ?? String(n);
 /** Data saved while the app used Setform's longer names. */
-function relabel(x) { if (x.sample) return sample(); const w0 = new Map(WORKOUTS.map((w) => [w.id, w.name])), ex = (l) => l.forEach((e) => { e.name = call(e.name); }); for (const w of x.workouts) { ex(w.ex); if (w.short) { w.name = w0.get(w.id) ?? w.name; delete w.short; } } for (const l of x.logs) { ex(l.ex); l.name = w0.get(l.id) ?? l.name; } if (x.live) { ex(x.live.ex); x.live.name = w0.get(x.live.id) ?? x.live.name; } for (const w of x.workouts) { const o = WORKOUTS.find((y) => y.id === w.id); if (o) w.kind = o.kind; } if (x.plan.join() === OLD) x.plan = [...PLAN]; return { ...x, from: 'setform3' }; }
+function relabel(x) { if (x.sample) return blank(); const w0 = new Map(WORKOUTS.map((w) => [w.id, w.name])), ex = (l) => l.forEach((e) => { e.name = call(e.name); }); for (const w of x.workouts) { ex(w.ex); if (w.short) { w.name = w0.get(w.id) ?? w.name; delete w.short; } } for (const l of x.logs) { ex(l.ex); l.name = w0.get(l.id) ?? l.name; } if (x.live) { ex(x.live.ex); x.live.name = w0.get(x.live.id) ?? x.live.name; } for (const w of x.workouts) { const o = WORKOUTS.find((y) => y.id === w.id); if (o) w.kind = o.kind; } if (x.plan.join() === OLD) x.plan = [...PLAN]; return { ...x, from: 'setform3' }; }
 /** Data from before the Setform programme: examples are made again, your own records and workouts stay. */
-function renew(x) { if (x.sample) return sample(); return { ...blank(), ...x, from: 'setform3', live: null, plan: [...PLAN], workouts: [...structuredClone(WORKOUTS), ...x.workouts.filter((w) => /^w\d/.test(w.id))] }; }
+function renew(x) { if (x.sample) return blank(); return { ...blank(), ...x, from: 'setform3', live: null, plan: [...PLAN], workouts: [...structuredClone(WORKOUTS), ...x.workouts.filter((w) => /^w\d/.test(w.id))] }; }
 /** Reads a backup saved from Setform: ticked sets, check-ins, the weekly plan, your own workouts and meal swaps. Null for anything else. */
 function fromSetform(file) {
   const S = file?.setform === 1 ? file.data : null; if (!S || typeof S.logs !== 'object') return null;
@@ -57,7 +57,13 @@ function fromSetform(file) {
   const own = Object.entries(S.custom ?? {}).filter(([, w]) => Array.isArray(w?.exercises)).map(([p, w]) => ({ id: id(p), name: String(w.title ?? 'My workout'), kind: w.kind === 'home' ? 'home' : 'gym', gone: !!w.archived, ex: w.exercises.map((e) => ({ name: call(e.name), sets: n(e.sets) || 3, lo: n(e.min) || 8, hi: n(e.max) || 12, rest: n(e.rest), ...(e.time && { time: true }) })) }));
   const all = [...WORKOUTS, ...own], logs = Object.entries(S.logs).filter(([k, l]) => isDay(k.slice(0, 10)) && Array.isArray(l?.ex)).map(([k, l]) => { const p = id(k.slice(11)), mins = Math.round((l.ended - l.started) / 60000); return { d: k.slice(0, 10), id: p, name: all.find((w) => w.id === p)?.name ?? 'Workout', min: mins > 0 && mins < 600 ? mins : 0, ex: l.ex.map((e) => ({ name: call(e.n), sets: (e.rows ?? []).filter((x) => x?.ok === true).map((x) => ({ k: n(x.k), r: n(x.r) })) })).filter((e) => e.sets.length) }; }).filter((l) => l.ex.length);
   const has = new Set(logs.map((l) => l.d + l.id)), days = Object.entries(S.body ?? {}).filter(([d, b]) => isDay(d) && n(b?.k)).map(([d, b]) => ({ d, k: n(b.k) })), weighed = new Set(days.map((x) => x.d)), byDay = (a, b) => (a.d < b.d ? -1 : a.d > b.d ? 1 : 0);
-  return { ...out, sample: false, live: null, workouts: [...structuredClone(WORKOUTS), ...own.filter((w) => !w.gone), ...out.workouts.filter((w) => /^w\d/.test(w.id) && !own.some((o) => o.id === w.id))], plan: Array.isArray(S.plan) && S.plan.length === 7 && S.plan.map(id).join() !== OLD ? S.plan.map(id) : out.plan, logs: [...out.logs.filter((l) => !has.has(l.d + l.id)), ...logs].sort(byDay), weight: [...out.weight.filter((x) => !weighed.has(x.d)), ...days].sort(byDay), swaps: { ...out.swaps, ...Object.fromEntries(Object.entries(S.mealSwaps ?? {}).filter(([m, i]) => MEALS.find((x) => x.id === +m)?.swaps[i - 1])) } };
+  return { ...out, sample: false, live: null, workouts: [...structuredClone(WORKOUTS), ...own.filter((w) => !w.gone), ...out.workouts.filter((w) => /^w\d/.test(w.id) && !own.some((o) => o.id === w.id))], plan: Array.isArray(S.plan) && S.plan.length === 7 && S.plan.map(id).join() !== OLD ? S.plan.map(id) : out.plan, logs: [...out.logs.filter((l) => !has.has(l.d + l.id)), ...logs].sort(byDay), weight: [...out.weight.filter((x) => !weighed.has(x.d)), ...days].sort(byDay), favs: [...new Set([...out.favs, ...(S.stars ?? []).map(String).filter((i) => MEALS.some((m) => String(m.id) === i))])], swaps: { ...out.swaps, ...Object.fromEntries(Object.entries(S.mealSwaps ?? {}).filter(([m, i]) => MEALS.find((x) => x.id === +m)?.swaps[i - 1])) } };
+}
+/** The first version began with examples. This takes out what still matches them exactly and keeps the rest: your own entries, workouts, plan, goals and favourites. */
+function unsample(x) {
+  const first = Object.keys(x.days).sort()[0], S = sample(first ? shift(first, 55) : iso()), same = (list) => { const all = new Set(list.map((y) => JSON.stringify(y))); return (y) => !all.has(JSON.stringify(y)); }, days = {};
+  for (const [d, day] of Object.entries(x.days)) { const s = S.days[d] ?? { water: 0, food: [] }, water = Math.max(0, day.water - s.water), food = day.food.filter(same(s.food)); if (water || food.length) days[d] = { water, food }; }
+  return { ...x, sample: false, days, logs: x.logs.filter(same(S.logs)), weight: x.weight.filter(same(S.weight)) };
 }
 let D, kept = true, moved = false;
 /** The first time this opens where Setform used to be, its entries come across. Setform's own record is only read, never changed. */
@@ -65,7 +71,7 @@ function moveIn() {
   try { const old = JSON.parse(localStorage.getItem('setform.v2')); D = blank(); const x = fromSetform({ setform: 1, data: old?.data }); if (!x || !(x.logs.length || x.weight.length || x.workouts.length > WORKOUTS.length)) return null; localStorage.setItem(KEY, JSON.stringify(x)); moved = true; return x; } catch { return null; }
 }
 const valid = (x) => x && x.v === 1 && Array.isArray(x.logs) && Array.isArray(x.workouts) && Array.isArray(x.plan) && x.days && x.goals && Array.isArray(x.weight);
-try { const x = JSON.parse(localStorage.getItem(KEY)); D = DEMO ? (valid(x) && x.sample && x.made === iso() ? x : sample()) : valid(x) ? (x.from === 'setform3' ? x : x.from ? relabel(x) : renew(x)) : x === null ? moveIn() ?? sample() : sample(); } catch { D = sample(); }
+try { const x = JSON.parse(localStorage.getItem(KEY)); D = DEMO ? (valid(x) && x.sample && x.made === iso() ? x : sample()) : valid(x) ? (x.from === 'setform3' ? (x.sample ? unsample(x) : x) : x.from ? relabel(x) : renew(x)) : x === null ? moveIn() ?? blank() : blank(); if (!DEMO && x?.sample) localStorage.setItem(KEY, JSON.stringify(D)); } catch { D = DEMO ? sample() : blank(); }
 export const db = {
   get d() { D.mine ??= []; D.swaps ??= {}; D.favs ??= []; return D; }, get kept() { return kept; }, get moved() { return moved; },
   save() { try { localStorage.setItem(KEY, JSON.stringify(D)); kept = true; } catch { kept = false; } },
