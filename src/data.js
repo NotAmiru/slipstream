@@ -1,7 +1,8 @@
 // What the app knows and remembers. Everything stays in this browser.
 import { EXERCISES, WORKOUTS, MEALS as SOURCED, ALIAS } from './setform.js';
 /** Meals asked for by name, with no recipe. Their figures are rough estimates, and the app says so. */
-const MEALS = [...SOURCED, { id: 201, type: 'Dinner', rough: true, n: 'Chicken Sunday roast', d: '', k: 680, p: 55, c: 64, f: 22, b: 6, with: 'Chicken', swaps: [{ with: 'Lamb', n: 'Lamb Sunday roast', d: '', k: 760, p: 52, c: 64, f: 33, b: 6 }] }];
+const GONE = [12]; // quinoa, taken out on request
+const MEALS = [...SOURCED.filter((m) => !GONE.includes(m.id)), { id: 201, type: 'Dinner', rough: true, n: 'Chicken Sunday roast', d: '', k: 680, p: 55, c: 64, f: 22, b: 6, with: 'Chicken', swaps: [{ with: 'Lamb', n: 'Lamb Sunday roast', d: '', k: 760, p: 52, c: 64, f: 33, b: 6 }] }];
 /** Four gym days, one at home and two off. The two leg days are three days apart. Full body and Mobility are there to swap in. */
 const PLAN = ['s0', 's2', 's1', null, 's3', 's4', null], OLD = WORKOUTS.map((w) => w.id).join();
 const KEY = DEMO ? 'slipstream.example' : 'slipstream.v1'; // the example build keeps its made-up figures apart from yours
